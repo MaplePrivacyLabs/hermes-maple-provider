@@ -1,4 +1,4 @@
-name: Publish native binding
+name: Python binding publish
 
 run-name: maple-provider-native ${{ inputs.version }} (${{ inputs.dry_run && 'dry run' || 'trusted' }})
 
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Stable X.Y.Z already committed in native + plugin on main
+        description: Stable X.Y.Z already committed in native/, plugin.yaml, and pyproject.toml on main
         type: string
         default: "0.2.0"
         required: true
@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  SDK_VERSION: ${{ inputs.version }}
+  NATIVE_VERSION: ${{ inputs.version }}
 
 jobs:
   validate:
@@ -43,36 +43,93 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
-      - name: Verify the committed version and PyPI release history
-        working-directory: native
+      - name: Verify committed versions, maple-sdk git pin, and PyPI release history
         run: |
+          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 -I - <<'PY'
           import json, os, re, tomllib, urllib.error, urllib.request
           from pathlib import Path
 
-          version = os.environ["SDK_VERSION"]
+          version = os.environ["NATIVE_VERSION"]
           stable = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
-          project = tomllib.loads(Path("pyproject.toml").read_text())["project"]
-          crate = tomllib.loads(Path("Cargo.toml").read_text())["package"]
-          root_project = tomllib.loads(Path("../pyproject.toml").read_text())["project"]
-          plugin_version = re.search(r'^version:\s*"([^"]+)"', Path("../plugin.yaml").read_text(), re.M).group(1)
-          lock = Path("Cargo.lock").read_text()
-          if not (stable.fullmatch(version) and project["name"] == "maple-provider-native"
-                  and version == project["version"] == crate["version"] == root_project["version"] == plugin_version):
-              raise SystemExit("Expected the stable maple-provider-native/plugin version committed in all manifests")
-          if "git+https://github.com/MaplePrivacyLabs/Maple.git?rev=6f14d25899a3d56c44b993eb9d97019a34a8cfee" not in lock:
-              raise SystemExit("Cargo.lock must pin Maple maple-sdk git rev 6f14d258")
+          if not stable.fullmatch(version):
+              raise SystemExit(f"Expected stable X.Y.Z version, got {version!r}")
+
+          native_pyproject = tomllib.loads(Path("native/pyproject.toml").read_text(encoding="utf-8"))
+          native_project = native_pyproject["project"]
+          maturin_cfg = native_pyproject.get("tool", {}).get("maturin", {})
+          native_cargo = tomllib.loads(Path("native/Cargo.toml").read_text(encoding="utf-8"))
+          native_crate = native_cargo["package"]
+          root_project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]
+
+          if native_project.get("name") != "maple-provider-native":
+              raise SystemExit(f"Expected native dist name 'maple-provider-native', got {native_project.get('name')!r}")
+          if maturin_cfg.get("module-name") != "maple_provider_native._native":
+              raise SystemExit(
+                  f"Expected native maturin module-name 'maple_provider_native._native', got {maturin_cfg.get('module-name')!r}"
+              )
+
+          plugin_yaml = Path("plugin.yaml").read_text(encoding="utf-8")
+          yaml_versions = re.findall(
+              r'^version:\s*["\']?([^"\'\s#]+)["\']?\s*(?:#.*)?$',
+              plugin_yaml,
+              re.MULTILINE,
+          )
+          if len(yaml_versions) != 1:
+              raise SystemExit(f"Expected exactly one top-level version in plugin.yaml, found {yaml_versions!r}")
+          plugin_yaml_version = yaml_versions[0]
+
+          if not (
+              version
+              == native_project.get("version")
+              == native_crate.get("version")
+              == root_project.get("version")
+              == plugin_yaml_version
+          ):
+              raise SystemExit(
+                  "Version mismatch across manifests: "
+                  f"input={version!r}, native/pyproject.toml={native_project.get('version')!r}, "
+                  f"native/Cargo.toml={native_crate.get('version')!r}, "
+                  f"pyproject.toml={root_project.get('version')!r}, "
+                  f"plugin.yaml={plugin_yaml_version!r}"
+              )
+
+          root_deps = root_project.get("dependencies") or []
+          if not any(isinstance(dep, str) and dep.startswith("maple-provider-native") for dep in root_deps):
+              raise SystemExit("Expected root pyproject.toml to depend on maple-provider-native")
+
+          maple_sdk_dep = native_cargo.get("dependencies", {}).get("maple-sdk")
+          allowed_git_urls = {
+              "https://github.com/MaplePrivacyLabs/Maple",
+              "https://github.com/MaplePrivacyLabs/Maple.git",
+          }
+          if not (
+              isinstance(maple_sdk_dep, dict)
+              and maple_sdk_dep.get("git") in allowed_git_urls
+              and isinstance(maple_sdk_dep.get("rev"), str)
+              and re.fullmatch(r"[0-9a-f]{40}", maple_sdk_dep["rev"])
+              and maple_sdk_dep.get("default-features") is False
+              and not any(k in maple_sdk_dep for k in ("branch", "tag", "path"))
+          ):
+              raise SystemExit(
+                  "Expected native/Cargo.toml maple-sdk dependency pinned to an exact 40-hex rev on "
+                  f"MaplePrivacyLabs/Maple with default-features = false; got {maple_sdk_dep!r}"
+              )
 
           try:
-              with urllib.request.urlopen("https://pypi.org/pypi/maple-provider-native/json", timeout=30) as response:
+              with urllib.request.urlopen(
+                  "https://pypi.org/pypi/maple-provider-native/json", timeout=30
+              ) as response:
                   releases = json.load(response)["releases"]
           except urllib.error.HTTPError as error:
               if error.code != 404:
                   raise
               releases = {}  # First release via a pending PyPI trusted publisher.
           for release in releases:
-              if stable.fullmatch(release) and tuple(map(int, release.split("."))) >= tuple(map(int, version.split("."))):
+              if stable.fullmatch(release) and tuple(map(int, release.split("."))) >= tuple(
+                  map(int, version.split("."))
+              ):
                   raise SystemExit("Version must advance the latest stable PyPI release")
           PY
 
@@ -126,7 +183,6 @@ jobs:
 
       - name: Build one locked abi3 wheel and check its metadata
         env:
-          # Keep sdk/rust-toolchain.toml's stable channel from shadowing the installed targets.
           RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
           TARGET: ${{ matrix.target }}
           COMPATIBILITY: ${{ matrix.compatibility }}
@@ -141,8 +197,10 @@ jobs:
             args=(-i python3.11 --zig --compatibility "$COMPATIBILITY" --auditwheel check)
           fi
           maturin build --release --locked --target "$TARGET" --out dist "${args[@]}"
-          wheels=(dist/*.whl)
+          wheels=(dist/maple_provider_native-*.whl)
+          all_files=(dist/*)
           test "${#wheels[@]}" -eq 1
+          test "${#all_files[@]}" -eq 1
           twine check "${wheels[0]}"
 
       - name: Install without dependencies, import and run the full loopback suite
@@ -157,11 +215,11 @@ jobs:
           uv venv --python "$1" "$venv"
           python="$venv/bin/python"
           if [ -f "$venv/Scripts/python.exe" ]; then python="$venv/Scripts/python.exe"; fi
-          uv pip install --python "$python" --no-deps dist/*.whl
+          uv pip install --python "$python" --no-deps dist/maple_provider_native-*.whl
           "$python" -I -c '
           import os, maple_provider_native
           from importlib.metadata import version
-          assert maple_provider_native.__version__ == version("maple-provider-native") == os.environ["SDK_VERSION"]
+          assert maple_provider_native.__version__ == version("maple-provider-native") == os.environ["NATIVE_VERSION"]
           assert maple_provider_native.MapleClient()
           '
           # Select a binary with ML-KEM support, including universal2 on Intel macOS.
@@ -174,7 +232,7 @@ jobs:
                 3.11) digest=6dbb9ee738280a4da363983bce9e5ceb5a80311ad06fcfad6e5d12b105781129 ;;
                 3.14) digest=1c27a79f3dc2ff69be3df0ebc56ece6a417f6ff4b8af0235af081761a7015cd6 ;;
               esac
-              docker run --rm -e SDK_VERSION -v "$PWD:/work:ro" -w /work \
+              docker run --rm -e NATIVE_VERSION -v "$PWD:/work:ro" -w /work \
                 "ghcr.io/astral-sh/uv:0.14.0-python$py-alpine@sha256:$digest" sh test-wheel.sh "$py"
             else
               bash test-wheel.sh "$py"
@@ -184,7 +242,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-wheel-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.target }}
-          path: native/dist/*.whl
+          path: native/dist/maple_provider_native-*.whl
           if-no-files-found: error
           retention-days: 7
 
@@ -196,7 +254,8 @@ jobs:
       github.repository == 'MaplePrivacyLabs/hermes-maple-provider' &&
       github.repository_id == '1506657209' &&
       github.repository_owner_id == '322649754' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' &&
+      github.workflow_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -212,7 +271,7 @@ jobs:
         with:
           pattern: native-wheel-${{ github.run_id }}-${{ github.run_attempt }}-*
           merge-multiple: true
-          path: dist
+          path: wheels
 
       - name: Verify all seven platforms and record the tested wheel digests
         id: verify
@@ -222,33 +281,34 @@ jobs:
           import os
           from pathlib import Path
 
-          dist = Path("dist")
-          prefix = f"maple_provider_native-{os.environ['SDK_VERSION']}-cp311-abi3-"
+          wheels = Path("wheels")
+          prefix = f"maple_provider_native-{os.environ['NATIVE_VERSION']}-cp311-abi3-"
           platforms = (
               "macosx_*_arm64", "macosx_*_x86_64", "win_amd64",
               "manylinux_2_28_x86_64", "manylinux_2_28_aarch64",
               "musllinux_1_2_x86_64", "musllinux_1_2_aarch64",
           )
-          if len(list(dist.iterdir())) != len(platforms):
-              raise SystemExit("Expected exactly seven wheels from this run attempt")
+          files = list(wheels.iterdir())
+          if len(files) != len(platforms):
+              raise SystemExit(f"Expected exactly seven wheels from this run attempt, found {len(files)}")
           for platform in platforms:
-              if not any(dist.glob(f"{prefix}{platform}.whl")):
+              if not any(wheels.glob(f"{prefix}{platform}.whl")):
                   raise SystemExit(f"Missing wheel for {platform}")
           PY
-          echo "### maple-provider-native $SDK_VERSION from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          sha256sum dist/*.whl | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "digest=$(sha256sum dist/* | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "### maple-provider-native $NATIVE_VERSION from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          LC_ALL=C sha256sum wheels/maple_provider_native-*.whl | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "digest=$(LC_ALL=C sha256sum wheels/* | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/*.whl
+          subject-path: wheels/maple_provider_native-*.whl
 
       - name: Bundle the attested wheels for review
         id: bundle
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-pypi-wheels-${{ github.run_id }}-${{ github.run_attempt }}
-          path: dist/*.whl
+          path: wheels/maple_provider_native-*.whl
           if-no-files-found: error
           retention-days: 7
 
@@ -260,7 +320,8 @@ jobs:
       github.repository == 'MaplePrivacyLabs/hermes-maple-provider' &&
       github.repository_id == '1506657209' &&
       github.repository_owner_id == '322649754' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' &&
+      github.workflow_sha == github.sha
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: pypi-native
@@ -271,7 +332,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.attest.outputs.artifact_id }}
           merge-multiple: true
-          path: dist
+          path: wheels
 
       - name: Verify the exact bundle from this run attempt
         env:
@@ -280,7 +341,9 @@ jobs:
         run: |
           set -euo pipefail
           test "$ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
-          test "$EXPECTED_DIGEST" = "$(sha256sum dist/* | sha256sum | cut -d' ' -f1)"
+          test "$EXPECTED_DIGEST" = "$(LC_ALL=C sha256sum wheels/* | sha256sum | cut -d' ' -f1)"
 
       - name: Publish the verified wheels with PyPI trusted publishing
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: wheels/

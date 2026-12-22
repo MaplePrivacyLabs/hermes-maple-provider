@@ -1,145 +1,184 @@
-"""Real native wheel → HermesMapleTransport → encrypted COSE_Sign1 loopback peer."""
+"""Real-wheel end-to-end loopback test through HermesMapleTransport and MapleProfile.
+
+Auto-skips when `maple_provider_native` is not installed (unless `MAPLE_REQUIRE_LIVE_WHEEL=1`).
+"""
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
 import json
+import os
 import sys
-import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from threading import Thread
+from typing import Any
 
 import pytest
+from fixtures.support import DEFAULT_MODEL, listing_payload, model, sse_chat_events
 
-ROOT = Path(__file__).resolve().parents[1]
+from maple_provider import catalog, sessions
 
-try:
-    import maple_provider_native as native
-except ImportError:  # plugin/unit CI uses the fake only
-    native = None
-
-pytestmark = pytest.mark.skipif(
-    native is None,
-    reason="maple-provider-native wheel not installed (run live-wheel CI job)",
-)
+LIVE_TEST_API_KEY = "maple-test-key"
+_REQUIRE_ENV = "MAPLE_REQUIRE_LIVE_WHEEL"
 
 
-def _load_server():
-    path = ROOT / "native" / "tests" / "conftest.py"
-    spec = importlib.util.spec_from_file_location(
-        "maple_native_loopback_conftest", path
-    )
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = mod
-    spec.loader.exec_module(mod)
-    return mod.Server
+def _require_or_skip(reason: str) -> None:
+    if os.environ.get(_REQUIRE_ENV) == "1":
+        pytest.fail(f"{_REQUIRE_ENV}=1 but live wheel test cannot run: {reason}")
+    pytest.skip(reason)
 
 
-def _frames(model: str, text: str) -> list[bytes]:
-    ev = json.dumps(
-        {
-            "id": "chatcmpl-native",
-            "object": "chat.completion.chunk",
-            "created": 1700000000,
-            "model": model,
-            "choices": [
-                {
-                    "index": 0,
-                    "delta": {"role": "assistant", "content": text},
-                    "finish_reason": None,
-                }
-            ],
-        }
-    )
-    return [b"data: " + ev.encode() + b"\n\n", b"data: [DONE]\n\n"]
+def _import_native() -> Any:
+    try:
+        import maple_provider_native  # type: ignore[import-not-found]
+    except ImportError as exc:
+        _require_or_skip(f"maple_provider_native is not importable ({exc})")
+    return maple_provider_native
 
 
-def test_plugin_real_native_loopback_sync_and_async(profile, monkeypatch):
-    from fixtures.support import KEY
+def _load_loopback_server_cls(repo_root: Path) -> type[Any]:
+    conftest_path = repo_root / "native" / "tests" / "conftest.py"
+    if not conftest_path.is_file():
+        _require_or_skip(f"native loopback server module not found at {conftest_path}")
 
-    from maple_provider import catalog, sessions
+    module_name = "_maple_native_loopback_conftest"
+    cached = sys.modules.get(module_name)
+    if cached is not None and hasattr(cached, "Server"):
+        return cached.Server
 
-    Server = _load_server()
-    server = Server()
-    thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.01}
-    )
-    thread.start()
-    monkeypatch.setattr(sessions, "_SDK_FACTORY", None)
-    sessions.set_sdk_factory(
-        lambda **kw: native.MapleClient(
-            server.url, "development", allow_insecure_loopback=True
+    spec = importlib.util.spec_from_file_location(module_name, conftest_path)
+    if spec is None or spec.loader is None:
+        _require_or_skip(f"unable to load module spec from {conftest_path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    try:
+        spec.loader.exec_module(module)
+    except ImportError as exc:
+        sys.modules.pop(module_name, None)
+        _require_or_skip(
+            f"native loopback server dependency unavailable (needs cryptography>=47): {exc}"
         )
-    )
+    except Exception:
+        sys.modules.pop(module_name, None)
+        raise
+    return module.Server
+
+
+@contextmanager
+def _running_loopback_server(server_cls: type[Any]) -> Iterator[Any]:
+    with server_cls() as peer:
+        thread = Thread(target=peer.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            yield peer
+        finally:
+            for gate in (peer.handshake, peer.start, peer.after_first):
+                gate.release.set()
+            peer.shutdown()
+            thread.join(timeout=5.0)
+    assert not peer.failed.is_set(), "Loopback handler failed"
+
+
+def test_live_wheel_loopback_models_sync_and_async_streams(
+    profile: Any, repo_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    native = _import_native()
+    server_cls = _load_loopback_server_cls(repo_root)
+
+    monkeypatch.setenv("MAPLE_HERMES_API_KEY", LIVE_TEST_API_KEY)
     sessions.reset_sessions()
     catalog.clear_caches()
-    try:
-        listing = {
-            "object": "list",
-            "data": [
-                {
-                    "id": "deepseek-v4-1-flash-1214",
-                    "display_name": "DeepSeek 1214",
-                    "context_window": 1048576,
-                    "access": "free",
-                    "tasks": ["generate"],
-                    "capabilities": {
-                        "chat": True,
-                        "vision": True,
-                        "reasoning": True,
-                        "tool_use": True,
-                    },
-                    "reasoning": {
-                        "mandatory": False,
-                        "default_enabled": True,
-                        "default_effort": "medium",
-                        "supported_efforts": ["low", "medium", "high"],
-                    },
-                }
-            ],
-        }
-        server.headers = [("content-type", "application/json")]
-        server.chunks = [json.dumps(listing).encode()]
-        assert profile.fetch_models(api_key=KEY) == ["deepseek-v4-1-flash-1214"]
-        assert profile.get_model_context_length("deepseek-v4-1-flash-1214") == 1048576
 
-        server.headers = [("content-type", "text/event-stream")]
-        server.chunks = _frames("deepseek-v4-1-flash-1214", "sync-ok")
-        client = profile.create_client(api_key=KEY)
-        stream = client.chat.completions.create(
-            model="deepseek-v4-1-flash-1214",
-            messages=[{"role": "user", "content": "x"}],
-            stream=True,
-        )
-        assert (
-            "".join(ch.choices[0].delta.content or "" for ch in stream if ch.choices)
-            == "sync-ok"
-        )
-
-        async def run_async():
-            server.chunks = _frames("deepseek-v4-1-flash-1214", "async-ok")
-            ac = client.HERMES_ASYNC_CLIENT(client)
-            ast = await ac.chat.completions.create(
-                model="deepseek-v4-1-flash-1214",
-                messages=[{"role": "user", "content": "x"}],
-                stream=True,
+    with _running_loopback_server(server_cls) as server:
+        sessions.set_sdk_factory(
+            lambda **_kw: native.MapleClient(
+                server.url,
+                "development",
+                allow_insecure_loopback=True,
             )
-            out = ""
-            async for ch in ast:
-                if ch.choices:
-                    out += ch.choices[0].delta.content or ""
-            await ast.close()
-            return out
+        )
+        try:
+            # 1. `/v1/models` catalog fetch and context-window projection through real transport.
+            live_context = 262144
+            server.status = 200
+            server.headers = [("content-type", "application/json")]
+            server.chunks = [
+                json.dumps(
+                    listing_payload(
+                        model(DEFAULT_MODEL, context_window=live_context),
+                    )
+                ).encode("utf-8")
+            ]
 
-        assert asyncio.run(run_async()) == "async-ok"
-        assert len(server.sessions) == 1
-        assert len(server.requests) == 3
-    finally:
-        for gate in (server.handshake, server.start, server.after_first):
-            gate.release.set()
-        server.shutdown()
-        thread.join()
-        sessions.set_sdk_factory(None)
-        sessions.reset_sessions()
-        catalog.clear_caches()
-    assert not server.failed.is_set()
+            models = profile.fetch_models()
+            assert models == [DEFAULT_MODEL]
+            assert profile.get_model_context_length(DEFAULT_MODEL) == live_context
+
+            # 2. Sync SSE stream through `profile.create_client`.
+            sync_client = profile.create_client(api_key=LIVE_TEST_API_KEY)
+            try:
+                server.status = 200
+                server.headers = [("content-type", "text/event-stream")]
+                server.chunks = sse_chat_events("re", "al", model_id=DEFAULT_MODEL)
+
+                with sync_client.chat.completions.create(
+                    model=DEFAULT_MODEL,
+                    messages=[{"role": "user", "content": "ping sync"}],
+                    stream=True,
+                ) as sync_stream:
+                    sync_text = "".join(
+                        chunk.choices[0].delta.content
+                        for chunk in sync_stream
+                        if chunk.choices and chunk.choices[0].delta.content
+                    )
+                assert sync_text == "real"
+
+                # 3. Async SSE stream through `HERMES_ASYNC_CLIENT`.
+                server.status = 200
+                server.headers = [("content-type", "text/event-stream")]
+                server.chunks = sse_chat_events("re", "al", model_id=DEFAULT_MODEL)
+
+                async def _run_async_stream() -> str:
+                    async_client = type(sync_client).HERMES_ASYNC_CLIENT(sync_client)
+                    try:
+                        async_stream = await async_client.chat.completions.create(
+                            model=DEFAULT_MODEL,
+                            messages=[{"role": "user", "content": "ping async"}],
+                            stream=True,
+                        )
+                        async with async_stream:
+                            parts = [
+                                chunk.choices[0].delta.content
+                                async for chunk in async_stream
+                                if chunk.choices and chunk.choices[0].delta.content
+                            ]
+                        return "".join(parts)
+                    finally:
+                        await async_client.close()
+
+                async_text = asyncio.run(_run_async_stream())
+                assert async_text == "real"
+            finally:
+                sync_client.close()
+
+            # All three requests must share a single attested Transport V2 session.
+            assert len(server.sessions) == 1
+            assert len(server.requests) == 3
+            assert [req.metadata["target"] for req in server.requests] == [
+                "/v1/models",
+                "/v1/chat/completions",
+                "/v1/chat/completions",
+            ]
+            assert all(
+                req.metadata["credential"]
+                == {"kind": "api_key", "value": LIVE_TEST_API_KEY}
+                for req in server.requests
+            )
+            assert len({req.request_id for req in server.requests}) == 3
+        finally:
+            sessions.set_sdk_factory(None)
+            sessions.reset_sessions()
+            catalog.clear_caches()
