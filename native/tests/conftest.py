@@ -189,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 assert self.path == "/v2/request"
                 self.respond(raw)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass  # Expected when a test cancels or times out.
 
     def handshake(self, raw):
