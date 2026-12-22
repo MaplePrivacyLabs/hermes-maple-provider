@@ -1,4 +1,4 @@
-"""Fixtures: Hermes 1.0.6 profile registration + FakeMapleSDK session."""
+"""Pytest configuration and shared fixtures for the Maple Hermes provider plugin."""
 
 from __future__ import annotations
 
@@ -7,61 +7,98 @@ from pathlib import Path
 
 import pytest
 
-_TESTS = Path(__file__).resolve().parent
-_ROOT = _TESTS.parent
-for p in (str(_ROOT), str(_TESTS), str(_TESTS / "fakes")):
-    if p not in sys.path:
-        sys.path.insert(0, p)
+TESTS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = TESTS_DIR.parent
 
-import fake_maple_sdk as fake_sdk  # noqa: E402
+for _path in (str(REPO_ROOT), str(TESTS_DIR)):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
-
-class _RepoRootIsNotATestPackage:
-    """Repo root is the plugin package (relative imports); don't import it as top-level test pkg."""
-
-    @pytest.hookimpl(tryfirst=True)
-    def pytest_collect_directory(self, path, parent):
-        if Path(path).resolve() == _ROOT:
-            return pytest.Dir.from_parent(parent, path=path)
-        return None
+from fakes.fake_maple_sdk import FakeMapleSDK  # noqa: E402
+from fixtures.support import KEY, KEY_ENV, RecordingFakeClient, install_fake_sdk  # noqa: E402
 
 
-def pytest_configure(config):
-    if not config.pluginmanager.has_plugin("maple-repo-root"):
-        config.pluginmanager.register(_RepoRootIsNotATestPackage(), "maple-repo-root")
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Skip pytest's root Package.setup() on the Hermes plugin root `__init__.py`.
+
+    Hermes loads plugin directories via `spec_from_file_location(..., submodule_search_locations=[root])`
+    so root `__init__.py` uses relative imports (`from .maple_provider...`), which fail if pytest
+    imports `<root>/__init__.py` directly as a top-level `__init__` module during package setup.
+    """
+    seen: set[int] = set()
+    for item in items:
+        for node in item.listchain():
+            if id(node) in seen:
+                continue
+            seen.add(id(node))
+            if isinstance(node, pytest.Package) and node.path == REPO_ROOT:
+                node.setup = lambda: None  # type: ignore[method-assign]
+
+
+@pytest.fixture
+def repo_root() -> Path:
+    """Return the root directory of the `hermes-maple-provider` plugin checkout."""
+    return REPO_ROOT
 
 
 @pytest.fixture(autouse=True)
-def _isolated_hermes_home(tmp_path, monkeypatch):
-    home = tmp_path / "hermes-home"
-    home.mkdir()
-    monkeypatch.setenv("HERMES_HOME", str(home))
-    monkeypatch.delenv("MAPLE_HERMES_API_KEY", raising=False)
-    return home
-
-
-@pytest.fixture
-def profile(monkeypatch):
-    monkeypatch.delenv("MAPLE_SDK_BACKEND", raising=False)
-    monkeypatch.delenv("MAPLE_SDK_PCR0_ENV", raising=False)
-    from providers import register_provider
-
-    from maple_provider.profile import profile as p
-
-    register_provider(p)
-    return p
-
-
-@pytest.fixture
-def sdk(profile, monkeypatch):
+def isolated_hermes_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Isolate every test to a fresh temporary `HERMES_HOME` and clean Maple/Hermes state."""
     from maple_provider import catalog, sessions
 
-    fake_sdk.FakeMapleSDK.reset()
-    client = fake_sdk.MapleClient()
-    sessions.reset_sessions()
+    hermes_home = tmp_path / "hermes-home"
+    hermes_home.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("HERMES_HOME", str(hermes_home))
+    monkeypatch.setenv(KEY_ENV, KEY)
+    for var in (
+        "HERMES_PROFILE",
+        "MAPLE_SDK_BACKEND",
+        "MAPLE_SDK_PCR0_ENV",
+        "OPENAI_API_KEY",
+        "MAPLE_API_KEY",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
     catalog.clear_caches()
-    sessions.set_sdk_factory(lambda **kwargs: client)
-    yield client
+    sessions.reset_sessions()
     sessions.set_sdk_factory(None)
-    sessions.reset_sessions()
+    FakeMapleSDK.reset()
+
+    yield hermes_home
+
     catalog.clear_caches()
+    sessions.reset_sessions()
+    sessions.set_sdk_factory(None)
+    FakeMapleSDK.reset()
+
+    if "hermes_cli.doctor_connectivity" in sys.modules:
+        sys.modules["hermes_cli.doctor_connectivity"]._APIKEY_PROVIDERS_CACHE = None
+    if "hermes_cli.models" in sys.modules:
+        sys.modules["hermes_cli.models"]._probe_neg_cache.clear()
+
+
+@pytest.fixture
+def profile():
+    """Return the registered `MapleProfile` singleton in Hermes's provider registry."""
+    from providers import register_provider
+
+    from maple_provider.profile import profile as maple_profile
+
+    register_provider(maple_profile)
+    return maple_profile
+
+
+@pytest.fixture
+def sdk() -> RecordingFakeClient:
+    """Install a fresh fake `MapleClient` factory that records all requests for this test."""
+    client = RecordingFakeClient()
+    # Keep ambient env state set by earlier fixtures (e.g. `wizard` deleting KEY_ENV).
+    install_fake_sdk(client, monkeypatch=None, api_key=None)
+    return client
+
+
+@pytest.fixture
+def setup(profile, sdk: RecordingFakeClient) -> RecordingFakeClient:
+    """Combined convenience fixture registering `maple` and yielding the recording fake client."""
+    del profile
+    return sdk

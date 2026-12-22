@@ -1,11 +1,27 @@
-import asyncio
-import threading
+"""Sync and async HTTPX transport boundary, streaming, cancellation, timeout, and error mapping tests."""
 
-import fake_maple_sdk as f
+from __future__ import annotations
+
+import asyncio
+import json
+import threading
+import time
+
 import httpx
 import pytest
-from fixtures.support import KEY, listing, sse_events
+from fakes.fake_maple_sdk import MapleError, MapleResponse
+from fixtures.support import (
+    BASE_URL,
+    DEFAULT_MODEL,
+    KEY,
+    MODELS_URL,
+    GatedMapleResponse,
+    chat_completion_payload,
+    listing,
+    sse_chat_chunk,
+)
 
+from maple_provider.client import MapleAsyncOpenAI, MapleOpenAI
 from maple_provider.transport import (
     AsyncHermesMapleTransport,
     HermesMapleTransport,
@@ -18,229 +34,666 @@ from maple_provider.transport import (
 )
 
 
-def _req(
-    url="https://maple.invalid/v1/chat/completions",
-    *,
-    method="POST",
-    headers=None,
-    body=b"{}",
-    timeout=None,
-):
-    h = {"content-type": "application/json"}
-    h.update(headers or {})
-    req = httpx.Request(method, url, headers=h, content=body)
-    if timeout is not None:
-        req.extensions["timeout"] = timeout
-    return req
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "https://enclave.trymaple.ai/v1/models",
+        "https://sub.maple.invalid/v1/models",
+        "https://maple.invalid.evil.test/v1/models",
+        "http://maple.invalid/v1/models",
+    ],
+)
+def test_sync_and_async_reject_non_sentinel_host_or_scheme(sdk, bad_url: str):
+    transport = HermesMapleTransport()
+    req = httpx.Request("GET", bad_url, headers={"Authorization": f"Bearer {KEY}"})
+    with pytest.raises(MapleConfigError) as exc_info:
+        transport.handle_request(req)
+    assert exc_info.value.maple_kind == "Config"
+    assert exc_info.value.post_delta is False
+    assert sdk.requests == []
 
+    async_transport = AsyncHermesMapleTransport()
 
-class _GatedChunks(f.MapleResponse):
-    def __init__(self, chunks, release, first_done):
-        super().__init__(200, [("content-type", "text/event-stream")], [])
-        self._list = chunks
-        self._release = release
-        self._first_done = first_done
+    async def _run() -> None:
+        with pytest.raises(MapleConfigError) as aexc:
+            await async_transport.handle_async_request(req)
+        assert aexc.value.maple_kind == "Config"
 
-    def iter_chunks(self):
-        self._first_done.set()
-        yield self._list[0]
-        assert self._release.wait(3)
-        yield from self._list[1:]
-
-
-def test_rewrite_missing_auth_and_headers(sdk):
-    sdk.enqueue_json(listing())
-    t = HermesMapleTransport()
-    r = t.handle_request(
-        _req(
-            "https://maple.invalid/maple/models",
-            method="GET",
-            headers={"Authorization": f"Bearer {KEY}", "x-custom": "v"},
-            body=b"",
-        )
-    )
-    assert r.status_code == 200
-    call = sdk.requests[-1]
-    assert (call.method, call.path, call.api_key) == ("GET", "/v1/models", KEY)
-    assert call.header("x-custom") == "v"
-    assert call.header("authorization") is None and call.header("host") is None
-    # missing bearer is local 401, no SDK call
-    r2 = t.handle_request(_req(headers={"Authorization": ""}))
-    assert r2.status_code == 401 and "MAPLE_HERMES_API_KEY" in r2.text
-    assert len(sdk.requests) == 1
-
-
-def test_host_and_route_rejects(sdk):
-    t = HermesMapleTransport()
-    with pytest.raises(MapleConfigError) as e:
-        t.handle_request(
-            _req(
-                "https://evil.test/v1/models",
-                method="GET",
-                headers={"Authorization": f"Bearer {KEY}"},
-                body=b"",
-            )
-        )
-    assert e.value.maple_kind == "Config"
-    with pytest.raises(MapleConfigError):
-        t.handle_request(
-            _req(
-                "https://maple.invalid/v1/responses",
-                headers={"Authorization": f"Bearer {KEY}"},
-            )
-        )
+    asyncio.run(_run())
     assert sdk.requests == []
 
 
-def test_timeout_extensions_and_status_headers(sdk):
-    sdk.enqueue(
-        f.MapleResponse(
-            429,
-            [("x-a", "1"), ("x-a", "2"), ("content-type", "application/json")],
-            [b"body"],
+def test_allowed_routes_and_maple_models_rewrite(sdk):
+    transport = HermesMapleTransport()
+    sdk.enqueue(listing())
+    sdk.enqueue(listing())
+    sdk.enqueue_json(chat_completion_payload("hello"))
+    sdk.enqueue_json({"object": "list", "data": [{"embedding": [0.1], "index": 0}]})
+
+    with httpx.Client(transport=transport) as client:
+        r_models = client.get(
+            f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
         )
-    )
-    t = HermesMapleTransport()
-    r = t.handle_request(
-        _req(headers={"Authorization": f"Bearer {KEY}"}, timeout={"read": 15.0})
-    )
-    assert r.status_code == 429 and r.read() == b"body"
-    assert r.headers.get_list("x-a") == ["1", "2"]
-    assert (
-        sdk.requests[-1].request_timeout_s == 15.0
-        and sdk.requests[-1].stream_idle_timeout_s == 15.0
-    )
-    sdk.enqueue_json(listing())
-    t.handle_request(
-        _req(
-            "https://maple.invalid/v1/models",
-            method="GET",
+        r_rewrite = client.get(MODELS_URL, headers={"Authorization": f"Bearer {KEY}"})
+        r_chat = client.post(
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}", "X-Logical": "kept"},
+            json={
+                "model": DEFAULT_MODEL,
+                "messages": [{"role": "user", "content": "hi"}],
+            },
+        )
+        r_embed = client.post(
+            f"{BASE_URL}/embeddings",
             headers={"Authorization": f"Bearer {KEY}"},
-            body=b"",
-            timeout={"connect": 9.0},
+            json={"model": "embed-1", "input": "abc"},
         )
-    )
-    assert (
-        sdk.requests[-1].request_timeout_s == 9.0
-        and sdk.requests[-1].stream_idle_timeout_s == 360.0
-    )
+
+    assert [r.status_code for r in (r_models, r_rewrite, r_chat, r_embed)] == [
+        200,
+        200,
+        200,
+        200,
+    ]
+    assert [(req.method, req.path) for req in sdk.requests] == [
+        ("GET", "/v1/models"),
+        ("GET", "/v1/models"),
+        ("POST", "/v1/chat/completions"),
+        ("POST", "/v1/embeddings"),
+    ]
+    assert json.loads(sdk.requests[2].body.decode("utf-8"))["model"] == DEFAULT_MODEL
+    assert sdk.requests[2].header("x-logical") == "kept"
 
 
 @pytest.mark.parametrize(
-    "kind,cls",
+    ("method", "url"),
     [
-        ("Attestation", MapleAttestationError),
-        ("Protocol", MapleProtocolError),
-        ("Timeout", MapleTimeoutError),
-        ("Network", MapleNetworkError),
-        ("Config", MapleConfigError),
+        ("GET", "https://maple.invalid/v1/files"),
+        ("POST", "https://maple.invalid/v1/responses"),
+        ("DELETE", "https://maple.invalid/v1/models"),
+        ("GET", "https://maple.invalid/v1/chat/completions"),
+        ("GET", "https://maple.invalid/v1/models?redirect=https://evil.test"),
     ],
 )
-def test_error_mapping(sdk, kind, cls):
-    sdk.enqueue_error(kind)
-    with pytest.raises(cls) as e:
-        HermesMapleTransport().handle_request(
-            _req(headers={"Authorization": f"Bearer {KEY}"})
-        )
-    assert e.value.maple_kind == kind
-    assert isinstance(e.value, httpx.TransportError)
+def test_unknown_paths_and_absolute_query_rejected_as_config(
+    sdk, method: str, url: str
+):
+    transport = HermesMapleTransport()
+    req = httpx.Request(method, url, headers={"Authorization": f"Bearer {KEY}"})
+    with pytest.raises(MapleConfigError) as exc_info:
+        transport.handle_request(req)
+    assert exc_info.value.maple_kind == "Config"
+    assert sdk.requests == []
 
 
-def test_incremental_sse_sync_and_cancel(sdk):
-    release = threading.Event()
-    first_done = threading.Event()
-    chunks = sse_events("hi")
-    sdk.enqueue(_GatedChunks(chunks, release, first_done))
-    r = HermesMapleTransport().handle_request(
-        _req(headers={"Authorization": f"Bearer {KEY}"})
+def test_strips_authorization_host_hop_headers_and_forwards_api_key(sdk):
+    transport = HermesMapleTransport()
+    sdk.enqueue(listing())
+
+    req = httpx.Request(
+        "GET",
+        f"{BASE_URL}/models?limit=5",
+        headers={
+            "Authorization": f"Bearer {KEY}",
+            "Host": "maple.invalid",
+            "Connection": "keep-alive",
+            "Keep-Alive": "timeout=5",
+            "Accept": "application/json",
+            "X-Maple-Trace": "trace-42",
+        },
     )
-    it = r.iter_bytes()
-    got = []
-    th = threading.Thread(target=lambda: got.append(next(it)))
-    th.start()
-    assert first_done.wait(2)
-    release.set()
-    th.join(2)
-    assert got and b"hi" in got[0] and b"[DONE]" in next(it)
-    # midstream cancel: 32 chunks no gate -> consume one, cancel, next raises Cancelled
-    sdk.enqueue(f.sse_response([b"one", b"two", b"three"]))
-    t = HermesMapleTransport()
-    r2 = t.handle_request(_req(headers={"Authorization": f"Bearer {KEY}"}))
-    it2 = r2.iter_bytes()
-    next(it2)
-    t.cancel_active()
-    with pytest.raises(MapleCancelledError) as e:
-        next(it2)
-    assert e.value.maple_kind == "Cancelled"
+    resp = transport.handle_request(req)
+    resp.read()
+    assert resp.status_code == 200
+    assert len(sdk.requests) == 1
+
+    recorded = sdk.requests[0]
+    assert recorded.path == "/v1/models?limit=5"
+    assert recorded.api_key == KEY
+    header_names = {k.lower() for k, _v in recorded.headers}
+    assert "authorization" not in header_names
+    assert "host" not in header_names
+    assert "connection" not in header_names
+    assert "keep-alive" not in header_names
+    assert recorded.header("x-maple-trace") == "trace-42"
+    assert recorded.header("accept") == "application/json"
 
 
-def test_preheader_cancel(sdk):
-    entered = threading.Event()
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {},
+        {"Authorization": "Basic dXNlcjpwYXNz"},
+        {"Authorization": "Bearer   "},
+    ],
+)
+def test_missing_or_malformed_bearer_returns_local_401_without_sdk_call(
+    sdk, headers: dict[str, str]
+):
+    req = httpx.Request("GET", f"{BASE_URL}/models", headers=headers)
 
-    def slow(req):
-        entered.set()
-        assert req.cancel_token.wait(3)
-        raise f.MapleError("Cancelled")
+    sync_resp = HermesMapleTransport().handle_request(req)
+    assert sync_resp.status_code == 401
+    assert sync_resp.json()["error"]["code"] == "missing_api_key"
+    assert sdk.requests == []
 
-    sdk.enqueue(slow)
-    t = HermesMapleTransport()
-    err = []
-    th = threading.Thread(target=lambda: _call_catch(t, err))
-    th.start()
-    assert entered.wait(2)
-    t.cancel_active()
-    th.join(3)
-    assert err and isinstance(err[0], MapleCancelledError)
+    async def _run() -> httpx.Response:
+        return await AsyncHermesMapleTransport().handle_async_request(req)
 
-
-def _call_catch(t, err):
-    try:
-        t.handle_request(_req(headers={"Authorization": f"Bearer {KEY}"}))
-    except Exception as exc:
-        err.append(exc)
-
-
-def test_async_stream_incremental(sdk):
-    release = threading.Event()
-    first_done = threading.Event()
-    sdk.enqueue(_GatedChunks(sse_events("yo"), release, first_done))
-
-    async def go():
-        r = await AsyncHermesMapleTransport().handle_async_request(
-            _req(headers={"Authorization": f"Bearer {KEY}"})
-        )
-        aiter = r.aiter_bytes()
-        first = await asyncio.wait_for(anext(aiter), 3)
-        assert b"yo" in first and first_done.is_set()
-        release.set()
-        rest = b""
-        async for b in aiter:
-            rest += b
-        assert b"[DONE]" in rest
-
-    asyncio.run(go())
+    async_resp = asyncio.run(_run())
+    assert async_resp.status_code == 401
+    assert async_resp.json()["error"]["code"] == "missing_api_key"
+    assert sdk.requests == []
 
 
-def test_sse_done_waits_for_finality(sdk):
-    good = f.MapleResponse(
-        200, [("content-type", "text/event-stream")], [*sse_events("hi")]
-    )
-    sdk.enqueue(good)
-    r = HermesMapleTransport().handle_request(
-        _req(headers={"Authorization": f"Bearer {KEY}"})
-    )
-    assert b"[DONE]" in b"".join(r.iter_bytes())
-    # SDK finality error after DONE must surface before DONE reaches OpenAI
+def test_maple_openai_blank_api_key_gets_local_401(sdk):
+    import openai
+
+    client = MapleOpenAI(api_key="", base_url=BASE_URL)
+    with pytest.raises(openai.AuthenticationError) as exc_info:
+        client.models.list()
+    assert exc_info.value.status_code == 401
+    assert sdk.requests == []
+
+
+def test_repeated_headers_status_and_error_body_passthrough(sdk):
+    payload = {"error": {"code": "usage_limit_reached", "message": "quota exceeded"}}
     sdk.enqueue(
-        f.MapleResponse(
+        MapleResponse(
+            status=403,
+            headers=[
+                ("content-type", "application/json"),
+                ("x-opensecret-error-contract", "1"),
+                ("x-opensecret-warning", "first"),
+                ("x-opensecret-warning", "second"),
+            ],
+            chunks=[json.dumps(payload).encode("utf-8")],
+        )
+    )
+
+    transport = HermesMapleTransport()
+    with httpx.Client(transport=transport) as client:
+        resp = client.post(
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            json={"model": DEFAULT_MODEL, "messages": []},
+        )
+
+    assert resp.status_code == 403
+    assert resp.json() == payload
+    assert resp.headers.get("x-opensecret-error-contract") == "1"
+    assert resp.headers.get_list("x-opensecret-warning") == ["first", "second"]
+
+
+def test_sync_incremental_sse_yields_chunk1_before_chunk2_unblocked(sdk):
+    gate = threading.Event()
+    chunk1 = sse_chat_chunk("hello ", role="assistant")
+    chunk2 = sse_chat_chunk("world", finish_reason="stop")
+    done = b"data: [DONE]\n\n"
+    sdk.enqueue(GatedMapleResponse([chunk1, chunk2, done], gate=gate))
+
+    transport = HermesMapleTransport()
+    with httpx.Client(transport=transport) as client:
+        with client.stream(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+        ) as resp:
+            assert resp.status_code == 200
+            it = resp.iter_bytes()
+            first = next(it)
+            assert first == chunk1
+            assert not gate.is_set()
+
+            gate.set()
+            rest = list(it)
+            assert rest == [chunk2, done]
+
+
+def test_async_incremental_sse_uses_worker_thread_and_clean_pep479_eof(sdk):
+    gate = threading.Event()
+    chunk1 = sse_chat_chunk("alpha ", role="assistant")
+    chunk2 = sse_chat_chunk("beta", finish_reason="stop")
+    done = b"data: [DONE]\n\n"
+    gated = GatedMapleResponse([chunk1, chunk2, done], gate=gate)
+    sdk.enqueue(gated)
+
+    async def _run() -> None:
+        loop_tid = threading.get_ident()
+        async_transport = AsyncHermesMapleTransport()
+        async with httpx.AsyncClient(transport=async_transport) as client:
+            async with client.stream(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+            ) as resp:
+                assert resp.status_code == 200
+                ait = resp.aiter_bytes()
+                first = await anext(ait)
+                assert first == chunk1
+                assert not gate.is_set()
+
+                # Prove event loop stays responsive while chunk 2 is blocked on worker thread.
+                tick_ran = False
+
+                async def _ticker() -> None:
+                    nonlocal tick_ran
+                    await asyncio.sleep(0.02)
+                    tick_ran = True
+                    gate.set()
+
+                ticker = asyncio.create_task(_ticker())
+                remaining = [chunk async for chunk in ait]
+                await ticker
+
+                assert tick_ran is True
+                assert remaining == [chunk2, done]
+
+        assert gated.iter_thread_ids
+        assert all(tid != loop_tid for tid in gated.iter_thread_ids)
+
+    asyncio.run(_run())
+
+
+def test_preheader_cancel_unblocks_sync_request(sdk):
+    entered = threading.Event()
+    captured_token: list[object] = []
+
+    def _blocking_request(req):
+        captured_token.append(req.cancel_token)
+        entered.set()
+        assert req.cancel_token.wait(timeout=5.0), "cancel token was never signalled"
+        raise MapleError("Cancelled", "cancelled pre-headers")
+
+    sdk.enqueue(_blocking_request)
+    transport = HermesMapleTransport()
+    outcome: dict[str, BaseException] = {}
+
+    def _worker() -> None:
+        try:
+            transport.handle_request(
+                httpx.Request(
+                    "GET",
+                    f"{BASE_URL}/models",
+                    headers={"Authorization": f"Bearer {KEY}"},
+                )
+            )
+        except BaseException as exc:
+            outcome["exc"] = exc
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    assert entered.wait(timeout=2.0)
+
+    t0 = time.monotonic()
+    transport.cancel_active()
+    t.join(timeout=2.0)
+    assert not t.is_alive()
+    assert (time.monotonic() - t0) < 1.5
+
+    exc = outcome.get("exc")
+    assert isinstance(exc, MapleCancelledError)
+    assert exc.maple_kind == "Cancelled"
+    assert exc.post_delta is False
+    assert captured_token and captured_token[0].is_cancelled is True
+
+
+def test_preheader_cancel_unblocks_async_request(sdk):
+    entered = threading.Event()
+    captured_token: list[object] = []
+
+    def _blocking_request(req):
+        captured_token.append(req.cancel_token)
+        entered.set()
+        assert req.cancel_token.wait(timeout=5.0), "cancel token was never signalled"
+        raise MapleError("Cancelled", "cancelled async pre-headers")
+
+    sdk.enqueue(_blocking_request)
+
+    async def _run() -> MapleCancelledError:
+        atransport = AsyncHermesMapleTransport()
+        req = httpx.Request(
+            "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+        )
+
+        async def _cancel_once_entered() -> None:
+            await asyncio.to_thread(entered.wait, 2.0)
+            atransport.cancel_active()
+
+        canceller = asyncio.create_task(_cancel_once_entered())
+        with pytest.raises(MapleCancelledError) as exc_info:
+            await atransport.handle_async_request(req)
+        await canceller
+        return exc_info.value
+
+    err = asyncio.run(_run())
+    assert err.maple_kind == "Cancelled"
+    assert err.post_delta is False
+    assert captured_token and captured_token[0].is_cancelled is True
+
+
+def test_preheader_cancel_race_closes_late_response(sdk):
+    entered = threading.Event()
+    late_resp = listing()
+
+    def _late_return(req):
+        entered.set()
+        assert req.cancel_token.wait(timeout=5.0)
+        return late_resp
+
+    sdk.enqueue(_late_return)
+    transport = HermesMapleTransport()
+    outcome: dict[str, BaseException] = {}
+
+    def _worker() -> None:
+        try:
+            transport.handle_request(
+                httpx.Request(
+                    "GET",
+                    f"{BASE_URL}/models",
+                    headers={"Authorization": f"Bearer {KEY}"},
+                )
+            )
+        except BaseException as exc:
+            outcome["exc"] = exc
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    assert entered.wait(timeout=2.0)
+    transport.cancel_active()
+    t.join(timeout=2.0)
+
+    exc = outcome.get("exc")
+    assert isinstance(exc, MapleCancelledError)
+    assert exc.post_delta is False
+    assert late_resp.closed_count >= 1
+
+
+def test_midstream_cancel_sync_and_async_sets_post_delta(sdk):
+    # Sync mid-stream cancel
+    gate = threading.Event()
+    chunk1 = sse_chat_chunk("part1", role="assistant")
+    chunk2 = sse_chat_chunk("part2", finish_reason="stop")
+    gated_sync = GatedMapleResponse([chunk1, chunk2], gate=gate)
+    sdk.enqueue(gated_sync)
+
+    transport = HermesMapleTransport()
+    with httpx.Client(transport=transport) as client:
+        with client.stream(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+        ) as resp:
+            it = resp.iter_bytes()
+            assert next(it) == chunk1
+
+            canceller = threading.Thread(
+                target=lambda: (
+                    gated_sync.gate_entered.wait(timeout=2.0),
+                    transport.cancel_active(),
+                ),
+                daemon=True,
+            )
+            canceller.start()
+            with pytest.raises(MapleCancelledError) as exc_info:
+                next(it)
+            canceller.join(timeout=2.0)
+
+    assert exc_info.value.maple_kind == "Cancelled"
+    assert exc_info.value.post_delta is True
+    assert gated_sync.closed_count >= 1
+
+    # Async mid-stream cancel
+    async_gate = threading.Event()
+    gated_async = GatedMapleResponse([chunk1, chunk2], gate=async_gate)
+    sdk.enqueue(gated_async)
+
+    async def _run_async() -> MapleCancelledError:
+        atransport = AsyncHermesMapleTransport()
+        async with httpx.AsyncClient(transport=atransport) as aclient:
+            async with aclient.stream(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+            ) as resp:
+                ait = resp.aiter_bytes()
+                assert await anext(ait) == chunk1
+
+                async def _cancel_soon() -> None:
+                    await asyncio.to_thread(gated_async.gate_entered.wait, 2.0)
+                    atransport.cancel_active()
+
+                task = asyncio.create_task(_cancel_soon())
+                with pytest.raises(MapleCancelledError) as aexc:
+                    await anext(ait)
+                await task
+                return aexc.value
+
+    aerr = asyncio.run(_run_async())
+    assert aerr.maple_kind == "Cancelled"
+    assert aerr.post_delta is True
+    assert gated_async.closed_count >= 1
+
+
+def test_timeout_extensions_forwarded_sync_and_async(sdk):
+    transport = HermesMapleTransport()
+    for _ in range(3):
+        sdk.enqueue(listing())
+
+    # Default timeouts (300s / 360s)
+    r1 = transport.handle_request(
+        httpx.Request(
+            "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+        )
+    )
+    r1.read()
+
+    # Read + connect timeout extension -> read governs both request and stream-idle
+    r2 = transport.handle_request(
+        httpx.Request(
+            "GET",
+            f"{BASE_URL}/models",
+            headers={"Authorization": f"Bearer {KEY}"},
+            extensions={"timeout": {"connect": 4.0, "read": 12.5}},
+        )
+    )
+    r2.read()
+
+    # Connect-only timeout extension -> connect governs request_timeout_s, idle stays default 360.0
+    r3 = transport.handle_request(
+        httpx.Request(
+            "GET",
+            f"{BASE_URL}/models",
+            headers={"Authorization": f"Bearer {KEY}"},
+            extensions={"timeout": {"connect": 6.0, "read": None}},
+        )
+    )
+    r3.read()
+
+    assert (
+        sdk.requests[0].request_timeout_s,
+        sdk.requests[0].stream_idle_timeout_s,
+    ) == (300.0, 360.0)
+    assert (
+        sdk.requests[1].request_timeout_s,
+        sdk.requests[1].stream_idle_timeout_s,
+    ) == (12.5, 12.5)
+    assert (
+        sdk.requests[2].request_timeout_s,
+        sdk.requests[2].stream_idle_timeout_s,
+    ) == (6.0, 360.0)
+
+    # Async timeout extension forwarding
+    sdk.enqueue(listing())
+
+    async def _run() -> None:
+        atransport = AsyncHermesMapleTransport()
+        async with httpx.AsyncClient(
+            transport=atransport, timeout=httpx.Timeout(9.5)
+        ) as aclient:
+            resp = await aclient.get(
+                f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+            )
+            assert resp.status_code == 200
+
+    asyncio.run(_run())
+    assert (
+        sdk.requests[3].request_timeout_s,
+        sdk.requests[3].stream_idle_timeout_s,
+    ) == (9.5, 9.5)
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected_cls", "expected_httpx_base"),
+    [
+        ("Config", MapleConfigError, httpx.TransportError),
+        ("Attestation", MapleAttestationError, httpx.TransportError),
+        ("Protocol", MapleProtocolError, httpx.RemoteProtocolError),
+        ("Timeout", MapleTimeoutError, httpx.ReadTimeout),
+        ("Network", MapleNetworkError, httpx.ConnectError),
+        ("Cancelled", MapleCancelledError, httpx.ReadError),
+    ],
+)
+def test_maple_error_kinds_map_to_typed_transport_errors_pre_delta(
+    sdk,
+    kind: str,
+    expected_cls: type[httpx.TransportError],
+    expected_httpx_base: type[httpx.TransportError],
+):
+    sdk.enqueue_error(kind, f"simulated {kind} failure")
+    transport = HermesMapleTransport()
+    req = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+
+    with pytest.raises(expected_cls) as exc_info:
+        transport.handle_request(req)
+
+    err = exc_info.value
+    assert isinstance(err, expected_httpx_base)
+    assert err.maple_kind == kind
+    assert err.post_delta is False
+
+
+def test_sse_comment_keepalive_keeps_post_delta_false_while_data_sets_post_delta_true(
+    sdk,
+):
+    # Only an SSE comment before a Protocol failure -> post_delta stays False
+    sdk.enqueue(
+        MapleResponse(
+            status=200,
+            headers=[("content-type", "text/event-stream")],
+            chunks=[
+                b": ping\n\n",
+                MapleError("Protocol", "dropped before first delta"),
+            ],
+        )
+    )
+    # Meaningful SSE data followed by truncated-stream Protocol failure -> post_delta is True
+    sdk.enqueue(
+        MapleResponse(
+            status=200,
+            headers=[("content-type", "text/event-stream")],
+            chunks=[
+                sse_chat_chunk("partial", role="assistant"),
+                MapleError("Protocol", "missing terminal finality: truncated response"),
+            ],
+        )
+    )
+
+    transport = HermesMapleTransport()
+    with httpx.Client(transport=transport) as client:
+        with pytest.raises(MapleProtocolError) as pre_err:
+            with client.stream(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+            ) as resp:
+                list(resp.iter_bytes())
+        assert pre_err.value.maple_kind == "Protocol"
+        assert pre_err.value.post_delta is False
+
+        with pytest.raises(MapleProtocolError) as post_err:
+            with client.stream(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+            ) as resp:
+                list(resp.iter_bytes())
+        assert post_err.value.maple_kind == "Protocol"
+        assert post_err.value.post_delta is True
+
+
+def test_maple_openai_and_async_openai_roundtrip_over_transport(sdk):
+    sdk.enqueue_json(chat_completion_payload("sync reply"))
+    sync_client = MapleOpenAI(api_key=KEY, base_url=BASE_URL)
+    sync_resp = sync_client.chat.completions.create(
+        model=DEFAULT_MODEL,
+        messages=[{"role": "user", "content": "hi"}],
+    )
+    assert sync_resp.choices[0].message.content == "sync reply"
+
+    sdk.enqueue_json(chat_completion_payload("async reply"))
+
+    async def _run_async() -> str:
+        async_client = MapleAsyncOpenAI(api_key=KEY, base_url=BASE_URL)
+        resp = await async_client.chat.completions.create(
+            model=DEFAULT_MODEL,
+            messages=[{"role": "user", "content": "hi async"}],
+        )
+        return resp.choices[0].message.content or ""
+
+    assert asyncio.run(_run_async()) == "async reply"
+    assert [r.path for r in sdk.requests] == [
+        "/v1/chat/completions",
+        "/v1/chat/completions",
+    ]
+
+
+def test_sse_done_waits_for_sdk_finality_rt2(sdk):
+    # Normal EOF after DONE still delivers DONE.
+    sdk.enqueue(
+        MapleResponse(
             200,
             [("content-type", "text/event-stream")],
-            [*sse_events("hi"), f.MapleError("Protocol", "missing finality")],
+            [sse_chat_chunk("hi"), b"data: [DONE]\n\n"],
+        )
+    )
+    r = HermesMapleTransport().handle_request(
+        httpx.Request(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            content=b"{}",
+        )
+    )
+    assert b"[DONE]" in b"".join(r.iter_bytes())
+    # Finality failure AFTER [DONE] must surface before DONE is handed to OpenAI.
+    sdk.enqueue(
+        MapleResponse(
+            200,
+            [("content-type", "text/event-stream")],
+            [
+                sse_chat_chunk("hi"),
+                b"data: [DONE]\n\n",
+                MapleError("Protocol", "missing finality"),
+            ],
         )
     )
     r2 = HermesMapleTransport().handle_request(
-        _req(headers={"Authorization": f"Bearer {KEY}"})
+        httpx.Request(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            content=b"{}",
+        )
     )
-    with pytest.raises(MapleProtocolError) as e:
+    with pytest.raises(MapleProtocolError) as exc:
         list(r2.iter_bytes())
-    assert e.value.maple_kind == "Protocol" and e.value.post_delta is True
+    assert exc.value.maple_kind == "Protocol" and exc.value.post_delta is True

@@ -208,8 +208,6 @@ class MapleClient:
             MapleClient.instances.append(self)
 
     def enqueue(self, item: Any) -> MapleClient:
-        if isinstance(item, (dict, list)):
-            item = json_response(200, item)
         self._script.append(item)
         return self
 

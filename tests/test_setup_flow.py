@@ -147,3 +147,60 @@ def test_validator_uses_explicit_key_and_returns_bool(profile, sdk, outcome):
     assert [(r.method, r.path, r.api_key) for r in sdk.requests] == [
         ("GET", "/v1/models", key)
     ]
+
+
+def test_setup_reuses_validated_catalog_without_second_fetch(wizard, sdk, capsys):
+    from hermes_cli.config import load_config
+
+    def choose_fallback(title, choices, **options):
+        print(title, choices, options.get("description"))
+        return next(i for i, row in enumerate(choices) if LIVE_MODEL in str(row))
+
+    wizard.picker.side_effect = choose_fallback
+    # Validation succeeds (200), then subsequent live catalog fetch fails (503).
+    sdk.enqueue(listing(model(LIVE_MODEL)))
+    sdk.enqueue(json_response(503, {"error": {"message": "temporary outage"}}))
+
+    wizard.run()
+
+    wizard.validate.assert_called_once_with(KEY, base_url=BASE_URL)
+    wizard.picker.assert_called_once()
+    wizard.persist.assert_called_once()
+    wizard.failure.assert_not_called()
+    selection = load_config()["model"]
+    assert (selection["provider"], selection["default"]) == ("maple", LIVE_MODEL)
+    # setup reused validate's cached IDs; only one validation GET happened (503 enqueue unused)
+    assert [(r.method, r.path, r.api_key) for r in sdk.requests] == [
+        ("GET", "/v1/models", KEY)
+    ]
+    assert_private_output(capsys)
+
+
+def test_setup_cancelled_prompt_notes_auth_failure_without_sdk_probe(
+    wizard, sdk, capsys
+):
+    wizard.prompt.side_effect = KeyboardInterrupt
+    wizard.run()
+
+    assert sdk.requests == []
+    wizard.picker.assert_not_called()
+    wizard.persist.assert_not_called()
+    wizard.failure.assert_called_once_with("auth")
+    assert_private_output(capsys)
+
+
+@pytest.mark.parametrize("outcome", ["Timeout", "Protocol", "error_envelope_200"])
+def test_validator_returns_false_on_transport_errors_and_error_envelope(
+    profile, sdk, outcome
+):
+    key = "maple-test-key-edge"
+    if outcome == "error_envelope_200":
+        sdk.enqueue(json_response(200, {"error": {"message": "not authorized"}}))
+    else:
+        sdk.enqueue(MapleError(outcome))
+
+    result = profile.validate_setup_api_key(key, base_url=BASE_URL)
+    assert result is False
+    assert [(r.method, r.path, r.api_key) for r in sdk.requests] == [
+        ("GET", "/v1/models", key)
+    ]

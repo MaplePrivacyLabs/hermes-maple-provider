@@ -1,167 +1,526 @@
-from agent.image_routing import decide_image_input_mode
-from fixtures.support import BASE_URL, KEY, listing, model
-from hermes_cli.models_validate import _profile_catalog, validate_requested_model
+"""Catalog filtering, caching, authoritative validation, context length, image/reasoning routing, and probe boundary tests."""
+
+from __future__ import annotations
+
+import socket
+import urllib.request
+from pathlib import Path
+
+import httpx
+import pytest
+from fakes.fake_maple_sdk import json_response
+from fixtures.support import (
+    BASE_URL,
+    DEFAULT_MODEL,
+    KEY,
+    KEY_ENV,
+    MODELS_URL,
+    listing,
+    model,
+)
 
 from maple_provider import catalog
+from maple_provider.transport import HermesMapleTransport, MapleConfigError
 
 
-def test_filter_ids_caps_context(profile, sdk, monkeypatch):
-    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
-    sdk.enqueue_json(
+def test_parse_and_fetch_models_filters_chat_tool_generate_and_returns_ids_only(
+    profile, sdk
+):
+    sdk.enqueue(
         listing(
-            model("deepseek-v4-1-flash-1214", context_window=1048576),
-            model("text-only", vision=False, context_window=128000),
-            model("no-tools", tool_use=False),
-            model("embed-1", tasks=("embed",)),
-            model("auto:fast"),
+            model("maple-chat-a", access="free", vision=True, context_window=262144),
+            model("maple-chat-a", access="free"),  # duplicate id deduplicated
+            model("maple-chat-b", access="pro", vision=False, context_window=131072),
+            model("maple-no-tools", chat=True, tool_use=False),
+            model("maple-no-chat", chat=False, tool_use=True),
+            model("maple-embed", tasks=["embed"]),
+            model("maple-audio", tasks=["audio"]),
+            model("maple-mixed-audio", tasks=["generate", "audio"]),
+            model("maple-safety", tasks=["generate", "safety"]),
+            model("auto:fast", tasks=["generate"], chat=True, tool_use=True),
+            model("AUTO:router", tasks=["generate"], chat=True, tool_use=True),
+            {"id": "maple-missing-caps", "tasks": ["generate"]},
+            {
+                "id": "",
+                "tasks": ["generate"],
+                "capabilities": {"chat": True, "tool_use": True},
+            },
         )
     )
-    ids = profile.fetch_models(api_key=KEY)
-    assert ids == ["deepseek-v4-1-flash-1214", "text-only"]
-    assert profile.get_model_context_length("deepseek-v4-1-flash-1214") == 1048576
-    caps = profile.model_capabilities
-    assert caps["deepseek-v4-1-flash-1214"]["supports_vision"] is True
-    assert caps["text-only"]["supports_vision"] is False
-    assert sdk.requests[-1].path == "/v1/models"
-    assert decide_image_input_mode("maple", "deepseek-v4-1-flash-1214", {}) == "native"
-    assert decide_image_input_mode("maple", "text-only", {}) == "text"
+
+    ids = profile.fetch_models(api_key=KEY, base_url=BASE_URL)
+    assert ids == ["maple-chat-a", "maple-chat-b"]
+    assert all(isinstance(mid, str) for mid in ids)
+    assert [(r.method, r.path, r.api_key) for r in sdk.requests] == [
+        ("GET", "/v1/models", KEY)
+    ]
 
 
-def test_cold_fallback_catalog_and_context(profile, sdk):
-    # no live fetch: cold caps + fallback_models keep native vision & 1M context
-    catalog.clear_caches()
-    assert profile.get_model_context_length("deepseek-v4-1-flash-1214") == 1048576
-    assert decide_image_input_mode("maple", "deepseek-v4-1-flash-1214", {}) == "native"
-    cat, authoritative = _profile_catalog("maple")
-    assert "deepseek-v4-1-flash-1214" in cat and authoritative is True
-    # validate: unknown model rejects via authoritative catalog with no raw HTTP listing
-    sdk.enqueue_json(listing())
-    verdict = validate_requested_model(
-        "unknown-model-x", "maple", api_key=KEY, base_url=BASE_URL
-    )
-    assert verdict.get("accepted") is False
-    assert sdk.requests == []  # cold authoritative catalog rejects locally, no network
+def test_fetch_models_missing_key_or_error_returns_none_and_atomic_caps_refresh(
+    profile, sdk, monkeypatch
+):
+    cold_caps = profile.model_capabilities
+    assert DEFAULT_MODEL in cold_caps
 
+    # Missing key makes zero requests.
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    assert profile.fetch_models(base_url=BASE_URL) is None
+    assert sdk.requests == []
 
-def test_probe_failure_tuple_and_validator(profile, sdk):
-    sdk.enqueue_error("Network")
-    got = profile.probe_models(base_url=BASE_URL, api_key=KEY)
-    assert got == (None, "https://maple.invalid/maple/models", BASE_URL)
-    sdk.enqueue_json(listing())
-    assert profile.validate_setup_api_key(KEY) is True
-    assert sdk.requests[-1].api_key == KEY
-    # 401 -> false
-    sdk.enqueue_json({"error": {"message": "bad"}}, status=401)
-    assert profile.validate_setup_api_key("maple-test-key-bad") is False
-
-
-def test_reasoning_clamp_and_aux_pick(profile, sdk, monkeypatch):
-    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
-    sdk.enqueue_json(
+    # Live fetch atomically replaces capability map.
+    monkeypatch.setenv(KEY_ENV, KEY)
+    sdk.enqueue(
         listing(
-            model("glm-pro", access="pro"),
-            model("deepseek-v4-1-flash", access="free"),
             model(
-                "deepseek-v4-1-flash-1214",
-                access="free",
-                supported_efforts=("low", "medium", "high"),
+                "maple-live-vision", access="free", vision=True, context_window=500000
             ),
+            model("maple-live-text", access="pro", vision=False, context_window=128000),
         )
     )
-    profile.fetch_models(api_key=KEY)
-    assert profile.resolve_aux_model() == "deepseek-v4-1-flash-1214"
-    assert profile.default_vision_model() == "deepseek-v4-1-flash-1214"
-    _, extra = profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": True, "effort": "ultra"},
-        model="deepseek-v4-1-flash-1214",
+    ids = profile.fetch_models(api_key=KEY, base_url=BASE_URL)
+    assert ids == ["maple-live-vision", "maple-live-text"]
+
+    live_caps = profile.model_capabilities
+    assert live_caps is not cold_caps
+    assert set(live_caps.keys()) == {"maple-live-vision", "maple-live-text"}
+    assert live_caps["maple-live-vision"]["supports_vision"] is True
+    assert live_caps["maple-live-vision"]["context_window"] == 500000
+    assert live_caps["maple-live-text"]["supports_vision"] is False
+
+    # invalidate_catalog_cache() clears caches and restores cold fallback capabilities.
+    profile.invalidate_catalog_cache()
+    restored = profile.model_capabilities
+    assert set(restored.keys()) == {DEFAULT_MODEL}
+    assert restored[DEFAULT_MODEL]["context_window"] == 1048576
+
+    # Non-200 or SDK failure returns None without poisoning cold fallback.
+    sdk.enqueue(json_response(503, {"error": {"message": "unavailable"}}))
+    assert profile.fetch_models(api_key=KEY, base_url=BASE_URL) is None
+    sdk.enqueue_error("Network", "dial failed")
+    assert profile.fetch_models(api_key=KEY, base_url=BASE_URL) is None
+
+
+def test_catalog_cache_isolated_per_key_and_profile(
+    profile, sdk, tmp_path: Path, monkeypatch
+):
+    key_a = "maple-test-key-cat-a"
+    key_b = "maple-test-key-cat-b"
+
+    monkeypatch.setenv(KEY_ENV, key_a)
+    sdk.enqueue(listing(model("maple-model-a", context_window=111111)))
+    assert profile.fetch_models(api_key=key_a, base_url=BASE_URL) == ["maple-model-a"]
+    assert profile.get_model_context_length("maple-model-a") == 111111
+
+    # Switching to key_b in same profile must NOT serve key_a's cached metadata.
+    monkeypatch.setenv(KEY_ENV, key_b)
+    assert profile.get_model_context_length("maple-model-a") is None
+    assert set(profile.model_capabilities.keys()) == {DEFAULT_MODEL}
+
+    sdk.enqueue(listing(model("maple-model-b", context_window=222222)))
+    assert profile.fetch_models(api_key=key_b, base_url=BASE_URL) == ["maple-model-b"]
+    assert profile.get_model_context_length("maple-model-b") == 222222
+    assert profile.get_model_context_length("maple-model-a") is None
+
+    # Switching HERMES_HOME to a second profile isolates caches even with the same key.
+    other_home = tmp_path / "hermes-home-other"
+    other_home.mkdir()
+    monkeypatch.setenv("HERMES_HOME", str(other_home))
+    assert profile.get_model_context_length("maple-model-b") is None
+
+
+def test_probe_models_success_and_failure_3tuple_never_falls_back_to_raw_http(
+    profile, sdk, monkeypatch
+):
+    from hermes_cli import models as hermes_models
+
+    monkeypatch.setattr(hermes_models, "_get_json", pytest.fail)
+
+    sdk.enqueue(listing(model("maple-probed-1")))
+    ok_res = hermes_models.probe_api_models(KEY, BASE_URL)
+    assert ok_res["models"] == ["maple-probed-1"]
+    assert ok_res["probed_url"] == MODELS_URL
+    assert ok_res["resolved_base_url"] == BASE_URL
+
+    # Failure returns exact 3-tuple `(None, probed_url, base_url)` — never None.
+    sdk.enqueue_error("Network", "enclave unreachable")
+    # A transient refresh failure reuses same-key verified IDs instead of dropping the catalog.
+    warm_tuple = profile.probe_models(base_url=BASE_URL, api_key=KEY)
+    assert warm_tuple == (["maple-probed-1"], MODELS_URL, BASE_URL)
+    # Cold failure still returns the exact 3-tuple with None ids.
+    from maple_provider import catalog
+
+    catalog.clear_caches()
+    sdk.enqueue_error("Network", "enclave unreachable")
+    failed_tuple = profile.probe_models(base_url=BASE_URL, api_key=KEY)
+    assert failed_tuple == (None, MODELS_URL, BASE_URL)
+
+    sdk.enqueue(json_response(500, {"error": {"message": "upstream err"}}))
+    failed_res = hermes_models.probe_api_models(KEY, BASE_URL)
+    assert failed_res["models"] is None
+    assert failed_res["probed_url"] == MODELS_URL
+    assert failed_res["resolved_base_url"] == BASE_URL
+
+
+def test_profile_catalog_and_validate_requested_model_cold_and_warm(
+    profile, sdk, monkeypatch
+):
+    from hermes_cli import models as hermes_models
+    from hermes_cli.models_validate import _profile_catalog, validate_requested_model
+
+    monkeypatch.setattr(hermes_models, "_get_json", pytest.fail)
+    monkeypatch.setattr(hermes_models, "fetch_api_models", pytest.fail)
+
+    # Cold (no key): authoritative fallback catalog contains DEFAULT_MODEL.
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    cold_models, cold_auth = _profile_catalog("maple", BASE_URL)
+    assert cold_auth is True
+    assert DEFAULT_MODEL in cold_models
+
+    verdict_ok_cold = validate_requested_model(
+        DEFAULT_MODEL, "maple", base_url=BASE_URL
     )
-    assert extra == {"reasoning_effort": "high"}
-    _, extra = profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": True, "effort": "nonsense"},
-        model="deepseek-v4-1-flash-1214",
+    assert verdict_ok_cold["accepted"] is True
+    assert verdict_ok_cold["recognized"] is True
+
+    verdict_bad_cold = validate_requested_model(
+        "nonexistent-maple-model", "maple", base_url=BASE_URL
     )
-    assert extra == {"reasoning_effort": "medium"}
+    assert verdict_bad_cold["accepted"] is False
+
+    # Warm (with key): live attested model is accepted authoritatively; unknown rejected.
+    monkeypatch.setenv(KEY_ENV, KEY)
+    for _ in range(3):
+        sdk.enqueue(listing(model("maple-warm-live")))
+    warm_models, warm_auth = _profile_catalog("maple", BASE_URL)
+    assert warm_auth is True
+    assert "maple-warm-live" in warm_models
+
+    verdict_ok_warm = validate_requested_model(
+        "maple-warm-live", "maple", api_key=KEY, base_url=BASE_URL
+    )
+    assert verdict_ok_warm["accepted"] is True
+    assert verdict_ok_warm["recognized"] is True
+
+    verdict_bad_warm = validate_requested_model(
+        "not-in-warm-catalog", "maple", api_key=KEY, base_url=BASE_URL
+    )
+    assert verdict_bad_warm["accepted"] is False
+
+
+def test_context_length_cold_1m_and_warm_live_values(profile, sdk):
+    from agent.model_metadata import get_model_context_length
+
+    # Cold fallback: 1M context window (avoids generic 256k fallback).
+    assert profile.get_model_context_length(DEFAULT_MODEL) == 1048576
     assert (
-        profile.build_api_kwargs_extras(
-            reasoning_config={"enabled": True}, model="unknown"
-        )[1]
-        == {}
+        get_model_context_length(DEFAULT_MODEL, base_url=BASE_URL, provider="maple")
+        == 1048576
+    )
+
+    # Warm catalog: respects context_window and max_context_tokens.
+    sdk.enqueue(
+        listing(
+            model("maple-ctx-256", context_window=262144),
+            model("maple-ctx-512", context_window=None, max_context_tokens=524288),
+        )
+    )
+    assert profile.fetch_models(api_key=KEY, base_url=BASE_URL) == [
+        "maple-ctx-256",
+        "maple-ctx-512",
+    ]
+    assert profile.get_model_context_length("maple-ctx-256") == 262144
+    assert profile.get_model_context_length("maple-ctx-512") == 524288
+    assert (
+        get_model_context_length("maple-ctx-256", base_url=BASE_URL, provider="maple")
+        == 262144
+    )
+    assert (
+        get_model_context_length("maple-ctx-512", base_url=BASE_URL, provider="maple")
+        == 524288
     )
 
 
-def test_doctor_skips_probe(profile, sdk):
-    assert profile.supports_health_check is False
-    assert profile.hostname == "maple.invalid" and profile.hostnames == (
-        "maple.invalid",
+def test_image_routing_decide_image_input_mode_cold_and_warm(profile, sdk, monkeypatch):
+    from agent.image_routing import decide_image_input_mode
+
+    # Ensure models.dev never touches the network during image routing.
+    monkeypatch.setattr("agent.models_dev._get_provider_models", lambda *a, **k: None)
+
+    cfg_auto = {"agent": {"image_input_mode": "auto"}}
+    cfg_text = {"agent": {"image_input_mode": "text"}}
+
+    # Cold fallback model supports vision -> native routing.
+    assert decide_image_input_mode("maple", DEFAULT_MODEL, cfg_auto) == "native"
+    assert decide_image_input_mode("maple", DEFAULT_MODEL, cfg_text) == "text"
+
+    # Warm live catalog: vision model -> native, text-only model -> text.
+    sdk.enqueue(
+        listing(
+            model("maple-vl-live", vision=True),
+            model("maple-text-live", vision=False),
+        )
     )
-    assert profile.get_hostname() == "maple.invalid"
-    assert profile.supports_model_listing is True and profile.strict_client is True
+    profile.fetch_models(api_key=KEY, base_url=BASE_URL)
+
+    assert decide_image_input_mode("maple", "maple-vl-live", cfg_auto) == "native"
+    assert decide_image_input_mode("maple", "maple-text-live", cfg_auto) == "text"
 
 
-def test_reasoning_optional_none_and_toggle(profile, sdk, monkeypatch):
-    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
-    sdk.enqueue_json(
+def test_reasoning_effort_clamping_mandatory_optional_disabled_and_unknown(
+    profile, sdk
+):
+    # Cold / unknown model -> omits reasoning_effort and supported_reasoning_efforts is None.
+    assert profile.supported_reasoning_efforts("maple-unknown") is None
+    assert profile.build_api_kwargs_extras(
+        model="maple-unknown", reasoning_config={"effort": "high"}
+    ) == ({}, {})
+
+    sdk.enqueue(
         listing(
             model(
-                "deepseek-v4-1-flash-1214",
-                supported_efforts=("low", "high", "xhigh", "max"),
-                mandatory=False,
-                default_effort="high",
+                "maple-mandatory",
+                reasoning=True,
+                reasoning_spec={
+                    "mandatory": True,
+                    "default_enabled": True,
+                    "default_effort": "medium",
+                    "supported_efforts": ["high", "low", "medium"],
+                },
+            ),
+            model(
+                "maple-optional",
+                reasoning=True,
+                reasoning_spec={
+                    "mandatory": False,
+                    "default_enabled": True,
+                    "default_effort": "medium",
+                    "supported_efforts": ["none", "low", "medium", "high"],
+                },
+            ),
+            model(
+                "maple-opt-off-default",
+                reasoning=True,
+                reasoning_spec={
+                    "mandatory": False,
+                    "default_enabled": False,
+                    "default_effort": "low",
+                    "supported_efforts": ["low", "high"],
+                },
+            ),
+            model("maple-plain", reasoning=False),
+        )
+    )
+    profile.fetch_models(api_key=KEY, base_url=BASE_URL)
+
+    # Weak -> strong tuple ordering and tri-state vocabulary.
+    assert profile.supported_reasoning_efforts("maple-mandatory") == (
+        "low",
+        "medium",
+        "high",
+    )
+    assert profile.supported_reasoning_efforts("maple-optional") == (
+        "none",
+        "low",
+        "medium",
+        "high",
+    )
+    assert profile.supported_reasoning_efforts("maple-plain") == ()
+    assert profile.supported_reasoning_efforts("maple-not-listed") is None
+
+    # Mandatory model: disabling clamps up to weakest enabled effort ("low"), never sends "none".
+    assert profile.build_api_kwargs_extras(
+        model="maple-mandatory", reasoning_config={"enabled": False}
+    ) == ({}, {"reasoning_effort": "low"})
+    assert profile.build_api_kwargs_extras(
+        model="maple-mandatory", reasoning_config={"effort": "none"}
+    ) == ({}, {"reasoning_effort": "low"})
+    # Unsupported internal/high levels clamp down to "high" (never send "ultra"/"max").
+    assert profile.build_api_kwargs_extras(
+        model="maple-mandatory", reasoning_config={"effort": "ultra"}
+    ) == ({}, {"reasoning_effort": "high"})
+    assert profile.build_api_kwargs_extras(
+        model="maple-mandatory", reasoning_config={"effort": "max"}
+    ) == ({}, {"reasoning_effort": "high"})
+    # Enabled with no explicit effort picks default_effort.
+    assert profile.build_api_kwargs_extras(
+        model="maple-mandatory", reasoning_config={"enabled": True}
+    ) == ({}, {"reasoning_effort": "medium"})
+
+    # Optional model supporting "none": disabling emits top-level reasoning_effort="none".
+    assert profile.build_api_kwargs_extras(
+        model="maple-optional", reasoning_config={"enabled": False}
+    ) == ({}, {"reasoning_effort": "none"})
+    assert profile.build_api_kwargs_extras(
+        model="maple-optional", reasoning_config={"effort": "minimal"}
+    ) == ({}, {"reasoning_effort": "low"})
+
+    # Optional tiers always accept `none` for chat mode even if server list omits it.
+    assert profile.build_api_kwargs_extras(
+        model="maple-opt-off-default", reasoning_config={"enabled": False}
+    ) == ({}, {"reasoning_effort": "none"})
+
+    # Non-reasoning model or unset config -> empty dicts.
+    assert profile.build_api_kwargs_extras(
+        model="maple-plain", reasoning_config={"effort": "high"}
+    ) == ({}, {})
+    assert profile.build_api_kwargs_extras(
+        model="maple-mandatory", reasoning_config=None
+    ) == ({}, {})
+
+
+def test_aux_and_vision_picks_prefer_free_models_and_never_select_pro_only(
+    profile, sdk
+):
+    # Cold fallback
+    assert profile.default_aux_model == DEFAULT_MODEL
+    assert profile.resolve_aux_model(vision=False) == DEFAULT_MODEL
+    assert profile.resolve_aux_model(vision=True) == DEFAULT_MODEL
+    assert profile.default_vision_model() == DEFAULT_MODEL
+
+    # Warm with Pro-only vision first, Free text-only second, Free vision third.
+    sdk.enqueue(
+        listing(
+            model("maple-pro-vision", access="pro", vision=True),
+            model("maple-free-fast", access="free", vision=False),
+            model("maple-free-vision", access="free", vision=True),
+        )
+    )
+    profile.fetch_models(api_key=KEY, base_url=BASE_URL)
+    assert profile.resolve_aux_model(vision=False) == "maple-free-fast"
+    assert profile.resolve_aux_model(vision=True) == "maple-free-vision"
+    assert profile.default_vision_model() == "maple-free-vision"
+
+    # Warm with ONLY Pro models -> must fall back to static Free default, never pick Pro.
+    catalog.clear_caches()
+    sdk.enqueue(
+        listing(
+            model("maple-pro-only-a", access="pro", vision=True),
+            model("maple-pro-only-b", access="pro", vision=False),
+        )
+    )
+    profile.fetch_models(api_key=KEY, base_url=BASE_URL)
+    assert profile.resolve_aux_model(vision=False) == DEFAULT_MODEL
+    assert profile.resolve_aux_model(vision=True) == DEFAULT_MODEL
+    assert profile.default_vision_model() == DEFAULT_MODEL
+
+
+def test_doctor_connectivity_skips_raw_models_probe_for_maple(profile, monkeypatch):
+    from hermes_cli import doctor_connectivity as dc
+
+    dc._APIKEY_PROVIDERS_CACHE = None
+    monkeypatch.setattr(httpx, "get", pytest.fail)
+
+    rows = dc._build_apikey_providers_list()
+    maple_rows = [row for row in rows if row[0] == profile.display_name]
+    assert len(maple_rows) == 1
+    pname, env_vars, default_url, _base_env, supports_hc = maple_rows[0]
+    assert env_vars == (KEY_ENV,)
+    assert default_url == MODELS_URL
+    assert supports_hc is False
+
+    result = dc._probe_apikey_provider(
+        pname, env_vars, default_url, _base_env, supports_hc
+    )
+    assert result.issues == []
+    assert result.lines
+    assert "key configured" in result.lines[0][2].lower()
+
+
+def test_raw_probe_boundary_hostname_models_url_and_zero_network_egress(
+    profile, sdk, monkeypatch
+):
+    monkeypatch.setattr(socket, "create_connection", pytest.fail)
+    monkeypatch.setattr(urllib.request, "urlopen", pytest.fail)
+
+    assert profile.get_hostname() == "maple.invalid"
+
+    # models_url `/maple/models` works through HermesMapleTransport -> `/v1/models`.
+    sdk.enqueue(listing(model("maple-via-models-url")))
+    transport = HermesMapleTransport()
+    with httpx.Client(transport=transport) as client:
+        resp = client.get(MODELS_URL, headers={"Authorization": f"Bearer {KEY}"})
+    assert resp.status_code == 200
+    assert sdk.requests[-1].path == "/v1/models"
+
+    # Unknown raw URL on `.invalid` fails closed as Config without any socket egress.
+    with pytest.raises(MapleConfigError) as exc_info:
+        transport.handle_request(
+            httpx.Request(
+                "GET",
+                "https://maple.invalid/v1/raw-probe",
+                headers={"Authorization": f"Bearer {KEY}"},
+            )
+        )
+    assert exc_info.value.maple_kind == "Config"
+
+
+def test_reasoning_toggle_and_optional_none_rt2(profile, sdk, monkeypatch):
+    sdk.enqueue(
+        listing(
+            model(
+                "deepseek-optional",
+                reasoning=True,
+                reasoning_spec={
+                    "mandatory": False,
+                    "default_enabled": True,
+                    "default_effort": "high",
+                    "supported_efforts": ["low", "high", "xhigh", "max"],
+                },
             ),
             model(
                 "gemma-toggle",
-                supported_efforts=(),
-                mandatory=False,
-                default_enabled=False,
+                reasoning=True,
+                reasoning_spec={
+                    "mandatory": False,
+                    "default_enabled": False,
+                    "supported_efforts": [],
+                },
             ),
         )
     )
     profile.fetch_models()
-    # optional tiers omit "none" in server list but backend accepts none to disable
     assert profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": False}, model="deepseek-v4-1-flash-1214"
+        model="deepseek-optional", reasoning_config={"enabled": False}
     )[1] == {"reasoning_effort": "none"}
     assert profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": True}, model="deepseek-v4-1-flash-1214"
+        model="deepseek-optional", reasoning_config={"enabled": True}
     )[1] == {"reasoning_effort": "high"}
-    # toggle model: enable emits medium, disable emits none
+    # Toggle model (Gemma): disabling sends none, enabling without effort sends medium, explicit effort passes.
     assert profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": False}, model="gemma-toggle"
+        model="gemma-toggle", reasoning_config={"enabled": False}
     )[1] == {"reasoning_effort": "none"}
     assert profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": True}, model="gemma-toggle"
+        model="gemma-toggle", reasoning_config={"enabled": True}
     )[1] == {"reasoning_effort": "medium"}
     assert profile.build_api_kwargs_extras(
-        reasoning_config={"enabled": True, "effort": "high"}, model="gemma-toggle"
+        model="gemma-toggle", reasoning_config={"enabled": True, "effort": "high"}
     )[1] == {"reasoning_effort": "high"}
 
 
-def test_metadata_survives_ttl_and_clears_everything(profile, sdk, monkeypatch):
-    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
-    import maple_provider.catalog as c
+def test_metadata_retained_past_ttl_and_cleared_with_key_rt2(profile, sdk, monkeypatch):
+    from agent.image_routing import decide_image_input_mode
 
-    sdk.enqueue_json(listing(model("glm-5-3", vision=False, context_window=262144)))
+    sdk.enqueue(listing(model("glm-5-3", vision=False, context_window=262144)))
     profile.fetch_models()
     assert profile.get_model_context_length("glm-5-3") == 262144
-    monkeypatch.setattr(c.time, "monotonic", lambda: 10_000.0)
+    monkeypatch.setattr(catalog.time, "monotonic", lambda: 10_000.0)
     assert profile.get_model_context_length("glm-5-3") == 262144
     assert decide_image_input_mode("maple", "glm-5-3", {}) == "text"
-    # expired + failed refresh keeps same-key metadata
-    sdk.enqueue_error("Network")
+    # failed refresh keeps verified same-key metadata
+    sdk.enqueue_error("Network", "transient")
     assert profile.fetch_models() == ["glm-5-3"]
     assert profile.get_model_context_length("glm-5-3") == 262144
-    # clearing key removes unkeyed latest fallback
-    monkeypatch.delenv("MAPLE_HERMES_API_KEY", raising=False)
-    assert c.get_model_capabilities() == c.COLD_MODEL_CAPABILITIES
+    # clearing key drops metadata to cold fallback
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    assert catalog.get_model_capabilities() == catalog.COLD_MODEL_CAPABILITIES
 
 
-def test_validate_rejects_malformed_200(profile, sdk):
+def test_validate_rejects_malformed_200_and_empty_data_rt2(profile, sdk):
     for bad in (
-        {},
-        {"foo": 1},
-        {"data": "no"},
-        {"error": {"message": "x"}, "data": listing()["data"]},
-        [],
+        {"object": "list"},
+        {"data": "nope"},
+        {"error": {"message": "x"}, "data": []},
+        {"data": []},
     ):
-        sdk.enqueue_json(bad)
+        sdk.enqueue(json_response(200, bad))
         assert profile.validate_setup_api_key(KEY) is False
