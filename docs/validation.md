@@ -45,7 +45,7 @@ Temp `HERMES_HOME=/tmp/hermes-e2e`: local install via `file://`, `--yes-deps --e
 ## Hermes Desktop 1.0.8 e2e (macOS arm64)
 
 Official DMG: `HermesBundled-1.0.8-mac-arm64.dmg` (sha256 `beb2f38f2616f749cbc00a46a056ca207146a9aa48607175fa5cd6be5ca22f8d`), installed `/Applications/Hermes Agent.app` (`CFBundleShortVersionString 1.0.8`).
-Installed plugin into `~/.hermes`, configured model + Prod key, ran bundled `hermes pm repair` with `UV_FIND_LINKS=<local wheel>` (required while `maple-provider-native` is not yet on PyPI), restarted app. Evidence below was with the v0.1.0 `maple-sdk` wheel before the 0.2.0 move; rerun clean install after PyPI publish.
+Installed plugin into `~/.hermes` with the **bundled Desktop 1.0.8 `hermes`** + `UV_FIND_LINKS=/tmp/maple-native-dist` (required while native wheel is not yet on PyPI), syncing Desktop's own `755d…/fac923…` env, then gateway re-wired plugins. Final 0.2.0 UI reply: **`native-desktop-ok`** (gateway response 17 chars). Earlier v0.1.0 reply `desktop-maple-ok` also passed; stale error card was an old session before env sync.
 - Model chip: `Model · maple: deepseek-v4-1-flash-1214`
 - Gateway log: `Model context warmed: deepseek-v4-1-flash-1214 -> 1048576 tokens`
 - Desktop chat UI response: **`desktop-maple-ok`** (gateway `response ready … 16 chars`)
