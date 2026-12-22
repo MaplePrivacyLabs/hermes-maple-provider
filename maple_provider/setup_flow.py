@@ -65,7 +65,9 @@ def run_maple_setup_flow(
     Never prompts for a Base URL or prints the internal sentinel hostname.
     """
     del args
-    from .profile import profile
+    from . import profile as profile_module
+
+    profile = profile_module.profile
 
     _print_paid_plan_guidance()
 
