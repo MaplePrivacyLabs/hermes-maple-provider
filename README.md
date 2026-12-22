@@ -81,6 +81,10 @@ auxiliary:
     fallback_chain: []
 ```
 
+## Validation
+
+Local gates + live Dev/Prod enclave + Hermes CLI/Desktop evidence: [`docs/validation.md`](docs/validation.md).
+
 ## Important security & operational disclosures
 
 - **Credential storage, clearing, and revocation:** `MAPLE_HERMES_API_KEY` is stored in the active Hermes profile's `.env` file and exported into the profile's runtime environment. UI/CLI masking hides input on screen; it is **not** encryption at rest. **Uninstalling `maple-provider` does not revoke your API key** and does not delete profile `.env` entries or `plugin-data/maple-provider/` directories. To stop access, clear `MAPLE_HERMES_API_KEY` in CLI/Desktop **and** revoke the key at [app.maple.ai/settings/api/keys](https://app.maple.ai/settings/api/keys).

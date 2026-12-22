@@ -1,0 +1,50 @@
+# Validation evidence — 2026-12-22
+
+## Local gates
+
+| Gate | Result |
+| --- | --- |
+| Plugin pytest (FakeMapleSDK + Hermes 1.0.6 seams) | **131 passed** |
+| `ruff check .` | clean |
+| `scan_plugin` | safe (no findings/high; only test hardcoded loopback low in earlier run) |
+| `hermes plugins validate --install-deps` Hermes 1.0.6 (`b32b851`) + current main (`b1645bc`) | `ok=True`, warnings `[]`, `in_process`, `host_ready=False` using local wheel via `UV_FIND_LINKS` |
+| `maple-sdk` loopback suite | **64 passed** on CPython 3.11, 3.12, 3.13, 3.14 (macOS arm64 wheel) |
+| Real wheel → plugin encrypted loopback (sync+async SSE) | passed; 1 session / 3 requests |
+| Plugin repo scanner | safe; zero findings |
+
+## Live enclave spike (real keys, 2026-12-22)
+
+Both Dev (`enclave.secretgpt.ai`, development PCR) and Prod (`enclave.trymaple.ai`, production PCR):
+
+| Case | Dev | Prod |
+| --- | --- | --- |
+| `validate_setup_api_key` | True | True |
+| `/v1/models` | 10 models (incl. `deepseek-v4-1-flash-1214`, uncensored, glm/kimi/gemma/inkling/llama) | same 10 |
+| 3 turns on one client/session | `0`,`1`,`2` (reasoning none) | `0`,`1`,`2` |
+| forced tool call | `get_weather({"city":"Paris"})` | same |
+| vision (16x16 red PNG) | `Red` | `Red` |
+| reasoning effort low | HTTP 200, content `42` | same |
+| mid-stream cancel | `MapleCancelledError` after first chunk | same |
+| bad PCR (Dev enclave + production PCR) | `MapleError.kind=Attestation` before inference | n/a |
+| bad/revoked key on `/v1/models` | n/a | HTTP 401 (`Unauthorized`) |
+
+Tool schemas, vision image parts, top-level `reasoning_effort`, and streaming all round-trip through the in-process Transport V2 session. No raw prompt/key logging.
+
+## Hermes CLI e2e (1.0.6 venv)
+
+Temp `HERMES_HOME=/tmp/hermes-e2e`: local install via `file://`, `--yes-deps --enable`; `model.provider=maple`, `model.default=deepseek-v4-1-flash-1214`, Dev key + dev backend env.
+`hermes chat -q 'Reply with exactly: hermes-maple-ok' --oneshot -Q --max-turns 1` → **`hermes-maple-ok`**, exit 0.
+
+## Hermes Desktop 1.0.8 e2e (macOS arm64)
+
+Official DMG: `HermesBundled-1.0.8-mac-arm64.dmg` (sha256 `beb2f38f2616f749cbc00a46a056ca207146a9aa48607175fa5cd6be5ca22f8d`), installed `/Applications/Hermes Agent.app` (`CFBundleShortVersionString 1.0.8`).
+Installed plugin into `~/.hermes`, configured model + Prod key, ran bundled `hermes pm repair` with `UV_FIND_LINKS=<wheel>` (required while `maple-sdk` is not yet on PyPI), restarted app.
+- Model chip: `Model · maple: deepseek-v4-1-flash-1214`
+- Gateway log: `Model context warmed: deepseek-v4-1-flash-1214 -> 1048576 tokens`
+- Desktop chat UI response: **`desktop-maple-ok`** (gateway `response ready … 16 chars`)
+
+## Not yet live-verified
+
+- 403 plan gate (`model_not_available_on_plan`) / 503 billing-unconfirmed with an unentitled key (covered by fake/classifier tests).
+- Desktop plugin settings form paste/key-masking (key was provisioned via CLI + pm repair).
+- SSH/Docker/Cloud hosts; PyPI OIDC release; six non-arm64 wheels (build-only until CI runs).
