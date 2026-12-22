@@ -5,7 +5,7 @@ V0.2 model-provider plugin for Hermes `>=1.0.6`: `maple.invalid` sentinel + `Her
 ## Environment
 - Hermes 1.0.6 venv (Python 3.14.5): `/Users/admin/workspaces/hermes-plugin/state/hermes-research/venv` (`venv/bin/pytest`, `venv/bin/hermes`, `venv/bin/ruff`).
 - Source refs: `/Users/admin/workspaces/hermes-plugin/state/hermes-research/hermes-agent` @ `b32b851`; spec `/Users/admin/workspaces/hermes-plugin/code-docs/research/hermes-maple-plugin/`.
-- Frozen contract: `CONTRACT.md`; fake SDK: `tests/fakes/fake_maple_provider_native.py`.
+- Frozen contract: `CONTRACT.md`; fake SDK: `tests/fakes/fake_maple_sdk.py`.
 - Plan: `/Users/admin/workspaces/hermes-plugin/state/hermes-research/hermes-maple-plugin-plan.md`.
 
 ## Rules

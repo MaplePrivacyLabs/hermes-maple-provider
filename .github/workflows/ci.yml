@@ -210,5 +210,5 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
         run: |
           set -euo pipefail
-          cargo install --locked cargo-deny
+          cargo install --locked cargo-deny@0.21.0
           cargo deny check advisories bans

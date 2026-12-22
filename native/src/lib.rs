@@ -177,12 +177,12 @@ impl MapleResponse {
         if self.token.is_cancelled() || self.closed.load(Ordering::SeqCst) {
             return Err(py_err("Cancelled", "request cancelled"));
         }
-        if let Some(deadline) = self.non_sse_deadline {
-            if StdInstant::now() >= deadline {
-                self.token.cancel();
-                self.abort.abort();
-                return Err(py_err("Timeout", "request deadline exceeded"));
-            }
+        if let Some(deadline) = self.non_sse_deadline
+            && StdInstant::now() >= deadline
+        {
+            self.token.cancel();
+            self.abort.abort();
+            return Err(py_err("Timeout", "request deadline exceeded"));
         }
         let msg = py.detach(|| {
             let mut guard = self.rx.lock().unwrap_or_else(|p| p.into_inner());
@@ -191,12 +191,12 @@ impl MapleResponse {
         if self.token.is_cancelled() || self.closed.load(Ordering::SeqCst) {
             return Err(py_err("Cancelled", "request cancelled"));
         }
-        if let Some(deadline) = self.non_sse_deadline {
-            if StdInstant::now() >= deadline {
-                self.token.cancel();
-                self.abort.abort();
-                return Err(py_err("Timeout", "request deadline exceeded"));
-            }
+        if let Some(deadline) = self.non_sse_deadline
+            && StdInstant::now() >= deadline
+        {
+            self.token.cancel();
+            self.abort.abort();
+            return Err(py_err("Timeout", "request deadline exceeded"));
         }
         match msg {
             Some(StreamMsg::Chunk(bytes)) => Ok(Some(PyBytes::new(py, &bytes).unbind())),
@@ -227,10 +227,9 @@ impl MapleResponse {
     }
 }
 
-fn parse_base_url(
-    raw: &str,
-    allow_insecure_loopback: bool,
-) -> Result<(String, Option<(String, u16)>), &'static str> {
+type ParsedBaseUrl = (String, Option<(String, u16)>);
+
+fn parse_base_url(raw: &str, allow_insecure_loopback: bool) -> Result<ParsedBaseUrl, &'static str> {
     let raw = raw.trim();
     if raw.contains('@')
         || raw.contains('?')
@@ -402,6 +401,7 @@ impl MapleClient {
         stream_idle_timeout_s = 360.0,
         cancel_token = None
     ))]
+    #[allow(clippy::too_many_arguments)]
     fn request(
         &self,
         py: Python<'_>,
@@ -414,18 +414,14 @@ impl MapleClient {
         stream_idle_timeout_s: f64,
         cancel_token: Option<Py<CancelToken>>,
     ) -> PyResult<MapleResponse> {
-        if !request_timeout_s.is_finite()
-            || request_timeout_s < 0.0
-            || request_timeout_s > MAX_TIMEOUT_S
-        {
+        if !request_timeout_s.is_finite() || !(0.0..=MAX_TIMEOUT_S).contains(&request_timeout_s) {
             return Err(py_err(
                 "Config",
                 "request_timeout_s must be finite, non-negative and <= 30 days",
             ));
         }
         if !stream_idle_timeout_s.is_finite()
-            || stream_idle_timeout_s < 0.0
-            || stream_idle_timeout_s > MAX_TIMEOUT_S
+            || !(0.0..=MAX_TIMEOUT_S).contains(&stream_idle_timeout_s)
         {
             return Err(py_err(
                 "Config",

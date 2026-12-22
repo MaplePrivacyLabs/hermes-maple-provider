@@ -10,32 +10,41 @@ Self-contained Hermes provider: plugin + PyO3 wrapper (`native/`) + 7-target rel
 4. `.github/workflows/{ci,native-publish-pypi}.yml` — validate → 7 wheels (3.11+3.14 tests) → attest → `pypi-native` OIDC.
 5. Copy/docs: `README.md`, `docs/{setup,privacy,platforms,validation}.md`, `catalog/maple-provider.yaml`.
 
-## Run locally (from repo root)
+## Run locally (fresh clone, ~2 min after caches)
 
-Prereqs: Rust 1.94.1 (`native/rust-toolchain.toml`), Python 3.11–3.14, `uv`, `maturin==1.17.0`; Hermes checkout/venv for validation (1.0.6+).
+Prereqs: `git`, `uv`, Python 3.14 (uv can download it), Rust 1.94.1 if building native (`rustup` or Nix). No global venv paths assumed.
 
 ```sh
-# 1. Plugin fake/seam tests
-venv/bin/ruff check .
-venv/bin/pytest -q tests            # 131 passed (132 if native wheel installed)
+# 0. One-time: Hermes 1.0.6 env (Python 3.14)
+git clone --depth 1 --branch v1.0.6 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-1.0.6
+uv venv /tmp/hermes-venv --python 3.14
+UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-1.0.6 --python /tmp/hermes-venv/bin/python
+uv pip install --python /tmp/hermes-venv/bin/python pytest==9.2.0 pytest-asyncio ruff
 
-# 2. Native wheel + 64 loopback tests
+# 1. Plugin fake/seam tests (131 pass; live real-wheel test skips until step 2 installs wheel)
+/tmp/hermes-venv/bin/python -m pytest -q tests
+/tmp/hermes-venv/bin/ruff check .
+
+# 2. Build native wheel + 64 encrypted loopback tests
+uv venv /tmp/maple-test-venv --python 3.14
 (cd native && CARGO_TARGET_DIR=/tmp/maple-native-target \
-  maturin build --release --locked -i /path/to/py3.14 --out /tmp/maple-native-dist)
-uv venv /tmp/native-venv --python 3.14
-uv pip install --python /tmp/native-venv/bin/python --no-deps /tmp/maple-native-dist/*.whl pytest cryptography
-(cd native && /tmp/native-venv/bin/python -m pytest -q)   # 64 passed
+  uvx --from maturin==1.17.0 maturin build --release --locked \
+  -i /tmp/maple-test-venv/bin/python --out /tmp/maple-native-dist)
+uv pip install --python /tmp/maple-test-venv/bin/python --no-deps /tmp/maple-native-dist/*.whl
+uv pip install --python /tmp/maple-test-venv/bin/python pytest==9.2.0 'cryptography>=47'
+(cd native && /tmp/maple-test-venv/bin/python -m pytest -q)          # 64 passed
+uv pip install --python /tmp/hermes-venv/bin/python --no-deps /tmp/maple-native-dist/*.whl
+/tmp/hermes-venv/bin/python -m pytest -q tests                      # 132 passed
 
 # 3. Hermes admission with LOCAL wheel (no PyPI)
-UV_FIND_LINKS=/tmp/maple-native-dist venv/bin/hermes plugins validate . --install-deps --json
+UV_FIND_LINKS=/tmp/maple-native-dist /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
 # expect ok=true, warnings=[], in_process, host_ready=false
 
-# 4. Install into an existing Hermes/Desktop profile while unpublished
-#    Use the BUNDLED Desktop hermes for Desktop 1.0.8 (its env id differs from CLI):
+# 4. Optional: install into a real Hermes profile/Desktop while unpublished (macOS app path shown)
 APP="/Applications/Hermes Agent.app/Contents/Resources/agent-payload"
 HERMES_HOME="$HOME/.hermes" UV_FIND_LINKS=/tmp/maple-native-dist \
   "$APP/bin/hermes" plugins install "file://$PWD" --force --yes-deps --enable
-# then: model.provider=maple, model.default=deepseek-v4-1-flash-1214, save MAPLE_HERMES_API_KEY; restart/reload
+# configure model.provider=maple, model.default=deepseek-v4-1-flash-1214, MAPLE_HERMES_API_KEY; restart/reload
 ```
 
 ## Verified evidence (2026-12-22)
