@@ -57,5 +57,5 @@ HERMES_HOME="$HOME/.hermes" UV_FIND_LINKS=/tmp/maple-native-dist \
 
 ## Still external after review
 
-- PyPI pending publisher `maple-provider-native` → `MaplePrivacyLabs/hermes-maple-provider`, workflow `native-publish-pypi.yml`, env `pypi-native` (`pypi-native` GitHub env already configured); dispatch dry_run=false; fresh Desktop/CLI from PyPI; Nous catalog PR asking Verified.
+- PyPI pending publisher `maple-provider-native` → `MaplePrivacyLabs/hermes-maple-provider`, workflow `native-publish-pypi.yml`, env `pypi-native` (`pypi-native` GitHub env already configured); dispatch dry_run=false; fresh Desktop/CLI from PyPI; flip repo INTERNAL → PUBLIC; Nous catalog PR asking Verified.
 - Live 403 plan / 503 billing with unentitled/revoked account (classifier covered by tests). SSH/Docker/Cloud host smoke.

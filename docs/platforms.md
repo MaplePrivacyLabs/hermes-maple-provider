@@ -10,7 +10,7 @@
 
 `maple-provider-native` targets **seven wheels across five OS/architecture platforms**. Release intent: CI-built with Sigstore provenance + PyPI OIDC.
 
-**Current validation status:** macOS arm64 wheel is built locally and passes import + full 64-test sync/async stream suite on Python 3.11–3.14; Hermes 1.0.6 + current main `--install-deps` validate locally. Other targets are **build-only intended artifacts** until their CI runner attaches import/stream-smoke evidence:
+**Current validation status:** macOS arm64 wheel is built locally and passes import + full 64-test sync/async stream suite on Python 3.11–3.14; Hermes 1.0.6 + current main `--install-deps` validate locally. CI dry-run has already passed full 64-test loopback on py3.11+3.14 for macOS arm64, manylinux x64/arm64, musllinux x64/arm64, and win_amd64; **macOS Intel (`macos-26-intel`) remains build-only pending a completed runner**:
 
 | Target wheel | OS / Arch | Python ABI | Verification policy |
 | --- | --- | --- | --- |

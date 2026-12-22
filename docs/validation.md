@@ -14,10 +14,10 @@
 
 ## v0.2.0 embedded native migration
 
-- Plugin **`0.2.0`**, native **`maple-provider-native 0.2.0`**, tag **`v0.2.0` = `46f9483...`**; `Cargo.lock` pins Maple `maple-sdk` git `6f14d258…` (crates.io 5.1.0 predates v3 handshake).
+- Plugin **`0.2.0`**, native **`maple-provider-native 0.2.0`**, tag **`v0.2.0`** (final SHA in repo); `Cargo.lock` pins Maple `maple-sdk` git `6f14d258…` (crates.io 5.1.0 predates v3 handshake).
 - Native wheel: `maple_provider_native-0.2.0-cp311-abi3-macosx_14_0_arm64.whl`; 64/64 loopback tests on CPython 3.11–3.14; live-wheel plugin loopback `1 session / 3 requests`; `verify validate --install-deps` green on Hermes 1.0.6 + main via `UV_FIND_LINKS`.
 - Release workflow: `.github/workflows/native-publish-pypi.yml` (validate → 7 wheels, 3.11+3.14 64-test suite → attest → `pypi-native` OIDC publish). PyPI pending publisher target: project `maple-provider-native`, repo `MaplePrivacyLabs/hermes-maple-provider`, workflow `native-publish-pypi.yml`, env `pypi-native`.
-- Maple PR #1982 remains **draft** (not merged); no Maple repo edits required for 0.2.0.
+- Maple PR #1982 is **closed/superseded**; no Maple repo edits required for 0.2.0.
 
 ## Live enclave spike (real keys, 2026-12-22)
 
@@ -48,7 +48,7 @@ Official DMG: `HermesBundled-1.0.8-mac-arm64.dmg` (sha256 `beb2f38f2616f749cbc00
 Installed plugin into `~/.hermes` with the **bundled Desktop 1.0.8 `hermes`** + `UV_FIND_LINKS=/tmp/maple-native-dist` (required while native wheel is not yet on PyPI), syncing Desktop's own `755d…/fac923…` env, then gateway re-wired plugins. Final 0.2.0 UI reply: **`native-desktop-ok`** (gateway response 17 chars). Earlier v0.1.0 reply `desktop-maple-ok` also passed; stale error card was an old session before env sync.
 - Model chip: `Model · maple: deepseek-v4-1-flash-1214`
 - Gateway log: `Model context warmed: deepseek-v4-1-flash-1214 -> 1048576 tokens`
-- Desktop chat UI response: **`desktop-maple-ok`** (gateway `response ready … 16 chars`)
+- Desktop chat UI response: **`native-desktop-ok`** (gateway `response ready … 17 chars`)
 
 ## Not yet live-verified
 
@@ -58,4 +58,4 @@ Installed plugin into `~/.hermes` with the **bundled Desktop 1.0.8 `hermes`** + 
 
 ## Dry-run 7-target CI (2026-12-22)
 
-`native-publish-pypi.yml` `workflow_dispatch` dry_run=true on `main`: validate + mac arm64 + manylinux x64/arm64 + musllinux x64/arm64 + win_amd64 green (7×64 native tests on py3.11+3.14); Intel mac row (`macos-26-intel`) did not reach tests after ~49m (slow compile; build-only until runner passes; build timeout raised to 90m). No publish.
+`native-publish-pypi.yml` `workflow_dispatch` dry_run=true on `main`: validate + mac arm64 + manylinux x64/arm64 + musllinux x64/arm64 + win_amd64 = 6 wheel targets × 64 native tests (py3.11+3.14) green; Intel mac row (`macos-26-intel`) cancelled at ~55m before tests (build-only; timeout raised to 90m). No publish.

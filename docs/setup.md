@@ -24,7 +24,7 @@ Headless environments (SSH, Docker, CI, Hermes Cloud):
 hermes plugins install maple-provider --yes-deps
 ```
 
-Hermes Desktop: open **Plugins → Catalog**, choose **Maple**, and confirm installation of the `maple-provider-native` dependency.
+Hermes Desktop: open **Plugins → Catalog**, choose **Maple Private AI**, and confirm installation of the `maple-provider-native` dependency.
 
 ### 2. Configure `MAPLE_HERMES_API_KEY`
 
