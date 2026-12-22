@@ -219,3 +219,28 @@ def test_async_stream_incremental(sdk):
         assert b"[DONE]" in rest
 
     asyncio.run(go())
+
+
+def test_sse_done_waits_for_finality(sdk):
+    good = f.MapleResponse(
+        200, [("content-type", "text/event-stream")], [*sse_events("hi")]
+    )
+    sdk.enqueue(good)
+    r = HermesMapleTransport().handle_request(
+        _req(headers={"Authorization": f"Bearer {KEY}"})
+    )
+    assert b"[DONE]" in b"".join(r.iter_bytes())
+    # SDK finality error after DONE must surface before DONE reaches OpenAI
+    sdk.enqueue(
+        f.MapleResponse(
+            200,
+            [("content-type", "text/event-stream")],
+            [*sse_events("hi"), f.MapleError("Protocol", "missing finality")],
+        )
+    )
+    r2 = HermesMapleTransport().handle_request(
+        _req(headers={"Authorization": f"Bearer {KEY}"})
+    )
+    with pytest.raises(MapleProtocolError) as e:
+        list(r2.iter_bytes())
+    assert e.value.maple_kind == "Protocol" and e.value.post_delta is True

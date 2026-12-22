@@ -6,11 +6,11 @@ from typing import Any
 
 from agent.secret_scope import secret_source_label
 from hermes_cli.auth_model_picker import prompt_model_selection
-from hermes_cli.config import save_env_value
+from hermes_cli.config import save_env_value_secure
 from hermes_cli.model_setup import note_setup_failure, persist_model_selection
 from hermes_cli.setup import prompt
 
-from . import sessions
+from . import catalog, sessions
 
 MAPLE_APP_URL = "https://app.maple.ai"
 MAPLE_KEYS_URL = "https://app.maple.ai/settings/api/keys/new"
@@ -90,10 +90,7 @@ def run_maple_setup_flow(
         note_setup_failure("auth")
         return
 
-    if changed or not existing_key:
-        save_env_value(sessions.API_KEY_ENV_VAR, api_key)
-
-    live_models = profile.fetch_models(api_key=api_key, base_url=profile.base_url)
+    live_models = catalog.cached_model_ids(api_key)
     if live_models:
         model_list = list(live_models)
         print(f"  Found {len(model_list)} attested Maple model(s).")
@@ -116,6 +113,20 @@ def run_maple_setup_flow(
     if not selected:
         print("No change.")
         return
+
+    if changed or not existing_key:
+        try:
+            stored = save_env_value_secure(sessions.API_KEY_ENV_VAR, api_key)
+        except Exception as exc:
+            print(f"  Could not save {sessions.API_KEY_ENV_VAR}: {exc}")
+            note_setup_failure("save")
+            return
+        if isinstance(stored, dict) and stored.get("success") is False:
+            print(
+                f"  Could not save {sessions.API_KEY_ENV_VAR}: {stored.get('error', 'write refused')}"
+            )
+            note_setup_failure("save")
+            return
 
     saved = persist_model_selection(
         selected,

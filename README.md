@@ -57,25 +57,28 @@ Full walkthrough and troubleshooting: [docs/setup.md](https://github.com/MaplePr
 
 ## Maple-only configuration (optional)
 
-By default, Hermes's `fallback_chain` or `auxiliary.*` settings may still route side tasks to other configured providers if you have them set up. To keep main chat, vision, and auxiliary tasks strictly inside Maple:
+By default, Hermes's `fallback_providers` / `auxiliary.*` settings may still route side tasks to other configured providers if you have them set up. To keep main chat, vision, and auxiliary tasks strictly inside Maple:
 
 ```yaml
 model:
   provider: maple
   default: deepseek-v4-1-flash-1214
 
-fallback_chain: []
+fallback_providers: []
 
 auxiliary:
   vision:
     provider: maple
     model: deepseek-v4-1-flash-1214
+    fallback_chain: []
   compression:
     provider: maple
     model: deepseek-v4-1-flash-1214
+    fallback_chain: []
   title_generation:
     provider: maple
     model: deepseek-v4-1-flash-1214
+    fallback_chain: []
 ```
 
 ## Important security & operational disclosures
@@ -83,6 +86,7 @@ auxiliary:
 - **Credential storage, clearing, and revocation:** `MAPLE_HERMES_API_KEY` is stored in the active Hermes profile's `.env` file and exported into the profile's runtime environment. UI/CLI masking hides input on screen; it is **not** encryption at rest. **Uninstalling `maple-provider` does not revoke your API key** and does not delete profile `.env` entries or `plugin-data/maple-provider/` directories. To stop access, clear `MAPLE_HERMES_API_KEY` in CLI/Desktop **and** revoke the key at [app.maple.ai/settings/api](https://app.maple.ai/settings/api).
 - **Isolation mode (`in_process` only):** Because `MapleProfile` overrides `create_client()` to supply the attested in-process transport, `hermes plugins validate` reports `isolation.host_ready: false`. Hermes refuses to load this provider under `plugins.isolation: host`; keep the default `plugins.isolation: in_process`.
 - **Desktop key validation caveat:** Hermes Desktop's `/api/providers/validate` endpoint hardcodes built-in provider keys and reports `reachable: false` for plugin keys such as `MAPLE_HERMES_API_KEY`. Saving the key and using the model picker still work; actual key verification runs on the attested model list or first request.
+- **Do not override the endpoint:** `provider: maple` plus any foreign `model.base_url` (or `providers.*` base URL) is unsupported. Hermes's model-switch validation may probe that foreign origin with your key outside `maple_provider`, and requests routed there skip `maple.invalid` entirely. Keep `model.base_url` unset/default when provider is `maple`.
 - **Do not bypass the plugin with `provider: custom`:** Manually configuring `provider: custom` with `base_url: https://enclave.trymaple.ai/v1` bypasses `maple-provider` completely and sends plain TLS HTTP without AWS Nitro attestation, PCR0 verification, or Transport V2 encryption.
 - **Local files and failure dumps:** This plugin adds no analytics and logs no API keys. Attestation, Sigstore release-evidence checks, model-list fetches, and encrypted inference requests still occur. Hermes itself may write local conversation history and redacted request/response failure dumps to your Hermes profile directory.
 - **Sentinel host & `hermes doctor`:** `https://maple.invalid/v1` is an intentional RFC 2606 non-resolving sentinel so any stray raw-HTTP probe dies locally instead of leaking plaintext traffic. `supports_health_check` is `False`, so `hermes doctor` skips raw `/models` probes cleanly.

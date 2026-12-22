@@ -370,14 +370,30 @@ class _MapleSyncByteStream(httpx.SyncByteStream):
 
     def __iter__(self) -> Iterator[bytes]:
         try:
-            for chunk in self._sdk_response.iter_chunks():
+            iterator = iter(self._sdk_response.iter_chunks())
+            pending_done: bytes | None = None
+            while True:
+                try:
+                    chunk = next(iterator)
+                except StopIteration:
+                    self._exhausted = True
+                    if pending_done is not None:
+                        yield pending_done
+                    break
                 if not chunk:
                     continue
                 raw = bytes(chunk)
                 if _is_meaningful_chunk(raw, is_sse=self._is_sse):
                     self._post_delta = True
+                if self._is_sse and b"[DONE]" in raw:
+                    if pending_done is not None:
+                        yield pending_done
+                    pending_done = raw
+                    continue
+                if pending_done is not None:
+                    yield pending_done
+                    pending_done = None
                 yield raw
-            self._exhausted = True
         except Exception as exc:
             mapped = map_maple_error(
                 exc, post_delta=self._post_delta, request=self._request
@@ -420,16 +436,27 @@ class _MapleAsyncByteStream(httpx.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         it = iter(self._sdk_response.iter_chunks())
         try:
+            pending_done: bytes | None = None
             while True:
                 chunk = await asyncio.to_thread(next, it, _EOF)
                 if chunk is _EOF:
                     self._exhausted = True
+                    if pending_done is not None:
+                        yield pending_done
                     break
                 if not chunk:
                     continue
                 raw = bytes(chunk)
                 if _is_meaningful_chunk(raw, is_sse=self._is_sse):
                     self._post_delta = True
+                if self._is_sse and b"[DONE]" in raw:
+                    if pending_done is not None:
+                        yield pending_done
+                    pending_done = raw
+                    continue
+                if pending_done is not None:
+                    yield pending_done
+                    pending_done = None
                 yield raw
         except Exception as exc:
             mapped = map_maple_error(

@@ -57,25 +57,28 @@ Desktop: open **Settings → Model → Main model**, select **Maple** and a mode
 
 ### 4. Optional: enforce Maple-only routing
 
-To prevent auxiliary tasks (vision, compression, title generation) or fallbacks from routing to another configured provider, set `fallback_chain: []` and pin `auxiliary.*` to `provider: maple` in your profile's `config.yaml`:
+To prevent auxiliary tasks (vision, compression, title generation) or fallbacks from routing to another configured provider, set `fallback_providers: []`, pin `auxiliary.*` to `provider: maple`, and give each task `fallback_chain: []` in your profile's `config.yaml`:
 
 ```yaml
 model:
   provider: maple
   default: deepseek-v4-1-flash-1214
 
-fallback_chain: []
+fallback_providers: []
 
 auxiliary:
   vision:
     provider: maple
     model: deepseek-v4-1-flash-1214
+    fallback_chain: []
   compression:
     provider: maple
     model: deepseek-v4-1-flash-1214
+    fallback_chain: []
   title_generation:
     provider: maple
     model: deepseek-v4-1-flash-1214
+    fallback_chain: []
 ```
 
 ## Clearing a key, revoking access, and uninstalling
@@ -103,7 +106,7 @@ auxiliary:
 | **Attestation failure** (`server_error`, non-retryable) | Enclave Nitro attestation, PCR0 policy, or Sigstore release evidence failed verification | Fail-closed by design. Check that `MAPLE_SDK_BACKEND` and `MAPLE_SDK_PCR0_ENV` are not mis-paired in your shell environment, and update `maple-sdk` / `maple-provider` if enclave releases rotated. |
 | **Plugin refused under `plugins.isolation: host`** | Host isolation refuses profiles that override `create_client()` | Switch back to default `plugins.isolation: in_process`. |
 | **`hermes doctor` shows Maple `(key configured)` without an HTTP check** | Intentional (`supports_health_check=False`) | `maple.invalid` is a non-resolving sentinel; `hermes doctor` skips raw HTTP probes by design. |
-| **Plain TLS warning / configured `provider: custom` with `enclave.trymaple.ai`** | Manually pointing `provider: custom` at `https://enclave.trymaple.ai/v1` bypasses this plugin | Always select `provider: maple` so traffic goes through attested in-process encryption. |
+| **Foreign `model.base_url` or `provider: custom` to `enclave.trymaple.ai`** | Unset `model.base_url` / a provider base URL; keep the default `maple.invalid` sentinel so validation cannot probe a foreign origin with your key. | Manually pointing `provider: custom` at `https://enclave.trymaple.ai/v1` bypasses this plugin | Always select `provider: maple` so traffic goes through attested in-process encryption. |
 
 ## Internal development backend override (non-production)
 

@@ -5,7 +5,8 @@ from hermes_cli.models_validate import _profile_catalog, validate_requested_mode
 from maple_provider import catalog
 
 
-def test_filter_ids_caps_context(profile, sdk):
+def test_filter_ids_caps_context(profile, sdk, monkeypatch):
+    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
     sdk.enqueue_json(
         listing(
             model("deepseek-v4-1-flash-1214", context_window=1048576),
@@ -54,7 +55,8 @@ def test_probe_failure_tuple_and_validator(profile, sdk):
     assert profile.validate_setup_api_key("maple-test-key-bad") is False
 
 
-def test_reasoning_clamp_and_aux_pick(profile, sdk):
+def test_reasoning_clamp_and_aux_pick(profile, sdk, monkeypatch):
+    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
     sdk.enqueue_json(
         listing(
             model("glm-pro", access="pro"),
@@ -94,3 +96,72 @@ def test_doctor_skips_probe(profile, sdk):
     )
     assert profile.get_hostname() == "maple.invalid"
     assert profile.supports_model_listing is True and profile.strict_client is True
+
+
+def test_reasoning_optional_none_and_toggle(profile, sdk, monkeypatch):
+    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
+    sdk.enqueue_json(
+        listing(
+            model(
+                "deepseek-v4-1-flash-1214",
+                supported_efforts=("low", "high", "xhigh", "max"),
+                mandatory=False,
+                default_effort="high",
+            ),
+            model(
+                "gemma-toggle",
+                supported_efforts=(),
+                mandatory=False,
+                default_enabled=False,
+            ),
+        )
+    )
+    profile.fetch_models()
+    # optional tiers omit "none" in server list but backend accepts none to disable
+    assert profile.build_api_kwargs_extras(
+        reasoning_config={"enabled": False}, model="deepseek-v4-1-flash-1214"
+    )[1] == {"reasoning_effort": "none"}
+    assert profile.build_api_kwargs_extras(
+        reasoning_config={"enabled": True}, model="deepseek-v4-1-flash-1214"
+    )[1] == {"reasoning_effort": "high"}
+    # toggle model: enable emits medium, disable emits none
+    assert profile.build_api_kwargs_extras(
+        reasoning_config={"enabled": False}, model="gemma-toggle"
+    )[1] == {"reasoning_effort": "none"}
+    assert profile.build_api_kwargs_extras(
+        reasoning_config={"enabled": True}, model="gemma-toggle"
+    )[1] == {"reasoning_effort": "medium"}
+    assert profile.build_api_kwargs_extras(
+        reasoning_config={"enabled": True, "effort": "high"}, model="gemma-toggle"
+    )[1] == {"reasoning_effort": "high"}
+
+
+def test_metadata_survives_ttl_and_clears_everything(profile, sdk, monkeypatch):
+    monkeypatch.setenv("MAPLE_HERMES_API_KEY", KEY)
+    import maple_provider.catalog as c
+
+    sdk.enqueue_json(listing(model("glm-5-3", vision=False, context_window=262144)))
+    profile.fetch_models()
+    assert profile.get_model_context_length("glm-5-3") == 262144
+    monkeypatch.setattr(c.time, "monotonic", lambda: 10_000.0)
+    assert profile.get_model_context_length("glm-5-3") == 262144
+    assert decide_image_input_mode("maple", "glm-5-3", {}) == "text"
+    # expired + failed refresh keeps same-key metadata
+    sdk.enqueue_error("Network")
+    assert profile.fetch_models() == ["glm-5-3"]
+    assert profile.get_model_context_length("glm-5-3") == 262144
+    # clearing key removes unkeyed latest fallback
+    monkeypatch.delenv("MAPLE_HERMES_API_KEY", raising=False)
+    assert c.get_model_capabilities() == c.COLD_MODEL_CAPABILITIES
+
+
+def test_validate_rejects_malformed_200(profile, sdk):
+    for bad in (
+        {},
+        {"foo": 1},
+        {"data": "no"},
+        {"error": {"message": "x"}, "data": listing()["data"]},
+        [],
+    ):
+        sdk.enqueue_json(bad)
+        assert profile.validate_setup_api_key(KEY) is False

@@ -68,7 +68,8 @@ class MapleReasoningSpec:
     mandatory: bool
     default_enabled: bool
     default_effort: str | None
-    supported_efforts: tuple[str, ...]  # normalized weak -> strong
+    supported_efforts: tuple[str, ...]  # normalized weak -> strong (empty for toggle)
+    has_tiers: bool = True
 
 
 @dataclass(frozen=True)
@@ -106,8 +107,6 @@ class _CatalogSnapshot:
 _LOCK = threading.RLock()
 # (data_dir, backend_url, pcr0_env, key_hash) -> _CatalogSnapshot
 _CACHE: dict[tuple[str, str, str, str], _CatalogSnapshot] = {}
-# (data_dir, backend_url, pcr0_env) -> (key_hash, _CatalogSnapshot)
-_LATEST_BY_DIR: dict[tuple[str, str, str], tuple[str, _CatalogSnapshot]] = {}
 _COLD_CAPS_SNAPSHOT: dict[str, dict[str, Any]] = {
     mid: dict(meta) for mid, meta in COLD_MODEL_CAPABILITIES.items()
 }
@@ -154,8 +153,16 @@ def _parse_reasoning_spec(raw: Any) -> MapleReasoningSpec | None:
         return None
     mandatory = bool(raw.get("mandatory", False))
     default_enabled = bool(raw.get("default_enabled", mandatory))
-    supported = _normalize_supported_efforts(
-        raw.get("supported_efforts"), mandatory=mandatory
+    raw_supported = raw.get("supported_efforts")
+    has_tiers = (
+        isinstance(raw_supported, Sequence)
+        and not isinstance(raw_supported, (str, bytes))
+        and len(raw_supported) > 0
+    )
+    supported = (
+        _normalize_supported_efforts(raw_supported, mandatory=mandatory)
+        if has_tiers
+        else ()
     )
     raw_default = str(raw.get("default_effort") or "").strip().lower()
     default_effort = raw_default if raw_default in supported else None
@@ -164,6 +171,7 @@ def _parse_reasoning_spec(raw: Any) -> MapleReasoningSpec | None:
         default_enabled=default_enabled,
         default_effort=default_effort,
         supported_efforts=supported,
+        has_tiers=has_tiers,
     )
 
 
@@ -275,15 +283,22 @@ def _store_snapshot(
     full_key = (*dir_key, khash)
     with _LOCK:
         _CACHE[full_key] = snapshot
-        _LATEST_BY_DIR[dir_key] = (khash, snapshot)
     return snapshot
 
 
+def _cached_for_key(key: str) -> _CatalogSnapshot | None:
+    dir_key = _scope_dir_key()
+    if dir_key is None or not key:
+        return None
+    with _LOCK:
+        return _CACHE.get((*dir_key, _key_hash(key)))
+
+
 def _current_snapshot(explicit_api_key: str | None = None) -> _CatalogSnapshot | None:
+    """Same-key snapshot retained across TTL; never leaks a different/cleared key's metadata."""
     dir_key = _scope_dir_key()
     if dir_key is None:
         return None
-
     try:
         key = sessions.resolve_api_key(explicit_api_key)
     except Exception:
@@ -292,17 +307,10 @@ def _current_snapshot(explicit_api_key: str | None = None) -> _CatalogSnapshot |
             if isinstance(explicit_api_key, str)
             else ""
         )
-
-    with _LOCK:
-        if key:
-            snap = _CACHE.get((*dir_key, _key_hash(key)))
-            if snap is not None and _is_fresh(snap):
-                return snap
-            return None
-        latest = _LATEST_BY_DIR.get(dir_key)
-        if latest is not None and _is_fresh(latest[1]):
-            return latest[1]
+    if not key:
         return None
+    with _LOCK:
+        return _CACHE.get((*dir_key, _key_hash(key)))
 
 
 def clear_caches() -> None:
@@ -310,7 +318,6 @@ def clear_caches() -> None:
     global _COLD_CAPS_SNAPSHOT
     with _LOCK:
         _CACHE.clear()
-        _LATEST_BY_DIR.clear()
         _COLD_CAPS_SNAPSHOT = _fresh_cold_capabilities()
 
 
@@ -347,17 +354,22 @@ def get_model_context_length(model: str) -> int | None:
 
 
 def get_supported_reasoning_efforts(model: str | None) -> tuple[str, ...] | None:
-    """Tri-state reasoning effort vocabulary for *model* from the active profile's cached catalog."""
+    """Tri-state reasoning effort vocabulary: tuple (weak->strong, incl none) or () for none/unknown."""
     rec = get_model_record(model)
     if rec is None:
         return None
-    if (
-        not rec.supports_reasoning
-        or rec.reasoning is None
-        or not rec.reasoning.supported_efforts
-    ):
+    if not rec.supports_reasoning or rec.reasoning is None:
         return ()
-    return rec.reasoning.supported_efforts
+    spec = rec.reasoning
+    if not spec.has_tiers:
+        levels = ("minimal", "low", "medium", "high", "xhigh", "max")
+        return levels if spec.mandatory else ("none", *levels)
+    levels = spec.supported_efforts
+    if not levels:
+        return ()
+    if not spec.mandatory and "none" not in levels:
+        return ("none", *levels)
+    return levels
 
 
 def _parse_reasoning_config(reasoning_config: Any) -> tuple[bool | None, str | None]:
@@ -393,7 +405,7 @@ def build_reasoning_kwargs_extras(
     model: str | None,
     reasoning_config: Any,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Map Hermes reasoning_config to Maple's top-level `reasoning_effort`, clamped per catalog."""
+    """Map Hermes reasoning_config to Maple top-level `reasoning_effort` (tiers + toggles)."""
     enabled, requested_effort = _parse_reasoning_config(reasoning_config)
     if enabled is None and requested_effort is None:
         return {}, {}
@@ -403,47 +415,38 @@ def build_reasoning_kwargs_extras(
         return {}, {}
 
     spec = rec.reasoning
-    supported = spec.supported_efforts
-    if not supported:
-        return {}, {}
-    enabled_levels = tuple(lvl for lvl in supported if lvl != "none")
-
-    if enabled is False:
-        if not spec.mandatory and "none" in supported:
-            return {}, {"reasoning_effort": "none"}
-        if not spec.mandatory and not spec.default_enabled:
-            return {}, {}
+    if spec.has_tiers:
+        enabled_levels = tuple(lvl for lvl in spec.supported_efforts if lvl != "none")
         if not enabled_levels:
             return {}, {}
-        clamped = clamp_effort("none", supported)
-        if clamped in enabled_levels:
-            return {}, {"reasoning_effort": clamped}
+    else:
+        enabled_levels = ("minimal", "low", "medium", "high", "xhigh", "max")
+
+    if enabled is False:
+        if not spec.mandatory:
+            return {}, {"reasoning_effort": "none"}
         return {}, {"reasoning_effort": enabled_levels[0]}
 
-    # enabled is True
-    if not enabled_levels:
-        return {}, {}
-
-    if requested_effort is None:
+    if requested_effort is None or requested_effort == "none":
         if spec.default_effort in enabled_levels:
             return {}, {"reasoning_effort": spec.default_effort}
-        fallback_lvl = clamp_effort("medium", enabled_levels)
-        if fallback_lvl in enabled_levels:
-            return {}, {"reasoning_effort": fallback_lvl}
-        return {}, {"reasoning_effort": enabled_levels[0]}
+        fallback = clamp_effort("medium", enabled_levels)
+        if fallback not in enabled_levels:
+            fallback = enabled_levels[0]
+        return {}, {"reasoning_effort": fallback}
 
     if requested_effort not in _LADDER_ORDER:
         if spec.default_effort in enabled_levels:
             return {}, {"reasoning_effort": spec.default_effort}
-        fallback_lvl = clamp_effort("medium", enabled_levels)
-        if fallback_lvl in enabled_levels:
-            return {}, {"reasoning_effort": fallback_lvl}
-        return {}, {"reasoning_effort": enabled_levels[0]}
+        fallback = clamp_effort("medium", enabled_levels)
+        if fallback not in enabled_levels:
+            fallback = enabled_levels[0]
+        return {}, {"reasoning_effort": fallback}
 
     clamped = clamp_effort(requested_effort, enabled_levels)
-    if clamped in enabled_levels:
-        return {}, {"reasoning_effort": clamped}
-    return {}, {"reasoning_effort": enabled_levels[0]}
+    if clamped not in enabled_levels:
+        clamped = enabled_levels[0]
+    return {}, {"reasoning_effort": clamped}
 
 
 def select_aux_model(*, vision: bool = False) -> str:
@@ -515,6 +518,26 @@ def _request_models_payload(
         return None
 
 
+def _payload_items(payload: Any) -> list[Any] | None:
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, Mapping):
+        if "error" in payload:
+            return None
+        data = payload.get("data")
+        if isinstance(data, list):
+            return data
+    return None
+
+
+def cached_model_ids(api_key: str | None = None) -> list[str] | None:
+    """Return last verified same-key IDs without network (used by setup flow after validate)."""
+    snap = _current_snapshot(api_key)
+    if snap is None:
+        return None
+    return list(snap.model_ids)
+
+
 def fetch_models(
     *,
     api_key: str | None = None,
@@ -532,15 +555,20 @@ def fetch_models(
         base_url, default_base_url=default_base_url, models_url=models_url
     )
     result = _request_models_payload(key, url, timeout=timeout)
-    if result is None:
-        return None
-    status, payload = result
-    if status != 200 or not isinstance(payload, (dict, list)):
-        return None
-
-    records = parse_catalog_payload(payload)
-    _store_snapshot(key, records)
-    return [rec.id for rec in records]
+    if result is not None:
+        status, payload = result
+        items = _payload_items(payload) if status == 200 else None
+        if items is not None:
+            records = parse_catalog_payload(payload)
+            if records:
+                _store_snapshot(key, records)
+                return [rec.id for rec in records]
+            cached = _cached_for_key(key)
+            if cached is not None:
+                return list(cached.model_ids)
+            return []
+    cached = _cached_for_key(key)
+    return list(cached.model_ids) if cached is not None else None
 
 
 def probe_models(
@@ -588,11 +616,13 @@ def validate_setup_api_key(
     if result is None:
         return False
     status, payload = result
-    if status != 200 or not isinstance(payload, (dict, list)):
+    if status != 200:
         return False
-    if isinstance(payload, Mapping) and "error" in payload and "data" not in payload:
+    items = _payload_items(payload)
+    if not items:
         return False
-
     records = parse_catalog_payload(payload)
+    if not records:
+        return False
     _store_snapshot(token, records)
     return True
