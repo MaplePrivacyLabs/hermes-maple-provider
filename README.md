@@ -1,8 +1,8 @@
-# Maple for Hermes (`maple-provider`)
+# Maple Private AI for Hermes
 
-![Maple confidential inference for Hermes](https://raw.githubusercontent.com/MaplePrivacyLabs/hermes-maple-provider/main/assets/maple.jpg)
+![Maple Private AI for Hermes](https://raw.githubusercontent.com/MaplePrivacyLabs/hermes-maple-provider/main/assets/maple.jpg)
 
-In-process **Maple confidential inference** model-provider plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) (`>=1.0.6`).
+**Private AI for Hermes. Your data stays yours.** In-process model-provider plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) (`>=1.0.6`).
 
 Attestation (AWS Nitro enclave verification, PCR0 allowlist, and Sigstore release evidence) and end-to-end Transport V2 encryption (`X25519MLKEM768` + HKDF/ChaCha20) run **inside the Hermes process** via the zero-dependency [`maple-provider-native`](https://pypi.org/project/maple-provider-native/) PyO3 wheel. No Maple Work install, no `maple-agent proxy`, no local loopback ports, and no Docker host networking are needed.
 

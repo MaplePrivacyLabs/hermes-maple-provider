@@ -1,7 +1,7 @@
 [project]
 name = "hermes-maple-provider"
 version = "0.2.0"
-description = "Maple confidential inference model-provider plugin for Hermes Agent"
+description = "Private AI for Hermes. Your data stays yours."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Maple Privacy Labs" }]

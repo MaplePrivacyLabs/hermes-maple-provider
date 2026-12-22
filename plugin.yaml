@@ -2,7 +2,7 @@ manifest_version: 2
 kind: model-provider
 name: maple-provider
 version: "0.2.0"
-description: "Maple confidential inference for Hermes, attested and encrypted in process."
+description: "Private AI for Hermes. Your data stays yours. Ask a question, talk through an idea, or make a plan. Even Maple can’t read your chats. Pick a Maple model and chat as usual. Your messages go to that model instead of OpenAI or Anthropic. The AI runs in a protected space on the server, and Hermes checks proof from the hardware before sending anything. Your chats stay encrypted until they reach it."
 author: MaplePrivacyLabs
 homepage: https://github.com/MaplePrivacyLabs/hermes-maple-provider
 license: MIT

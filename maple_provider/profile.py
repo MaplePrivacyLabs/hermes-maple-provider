@@ -22,7 +22,7 @@ class MapleProfile(ProviderProfile):
             "name": "maple",
             "api_mode": "chat_completions",
             "display_name": "Maple",
-            "description": "Maple confidential inference (attested and encrypted in process)",
+            "description": "Maple: Private AI for Hermes. Your data stays yours",
             "signup_url": "https://app.maple.ai/settings/api/keys/new",
             "env_vars": (sessions.API_KEY_ENV_VAR,),
             "secret_env_vars": (sessions.API_KEY_ENV_VAR,),
