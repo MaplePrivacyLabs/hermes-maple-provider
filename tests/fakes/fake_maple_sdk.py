@@ -6,12 +6,12 @@ Supports scripted responses: `MapleResponse`, `MapleError`/`Exception`, or
 """
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import dataclass
 import json
-import sys
 import threading
-from typing import Any, Callable, Iterable, Iterator, Literal, Sequence
+from collections import deque
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 MapleErrorKind = Literal["Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"]
@@ -142,7 +142,7 @@ def sse_response(
 class MapleClient:
     """Thread-safe scripted fake of the frozen v0.1.0 client."""
 
-    instances: list["MapleClient"] = []
+    instances: list[MapleClient] = []
     lock = threading.Lock()
 
     def __init__(
@@ -180,17 +180,17 @@ class MapleClient:
         with MapleClient.lock:
             MapleClient.instances.append(self)
 
-    def enqueue(self, item: Any) -> "MapleClient":
+    def enqueue(self, item: Any) -> MapleClient:
         self._script.append(item)
         return self
 
-    def enqueue_json(self, payload: Any, status: int = 200, headers: Sequence[tuple[str, str]] = ()) -> "MapleClient":
+    def enqueue_json(self, payload: Any, status: int = 200, headers: Sequence[tuple[str, str]] = ()) -> MapleClient:
         return self.enqueue(json_response(status, payload, headers))
 
-    def enqueue_sse(self, events: Iterable[str | bytes | BaseException], status: int = 200) -> "MapleClient":
+    def enqueue_sse(self, events: Iterable[str | bytes | BaseException], status: int = 200) -> MapleClient:
         return self.enqueue(sse_response(events, status))
 
-    def enqueue_error(self, kind: MapleErrorKind, message: str = "") -> "MapleClient":
+    def enqueue_error(self, kind: MapleErrorKind, message: str = "") -> MapleClient:
         return self.enqueue(MapleError(kind, message))
 
     def request(
