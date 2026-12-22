@@ -98,7 +98,6 @@ Each crate remains under its own license; source and full license texts are avai
 | `idna` | 1.1.0 | MIT OR Apache-2.0 | https://github.com/servo/rust-url/ |
 | `idna_adapter` | 1.2.2 | Apache-2.0 OR MIT | https://github.com/hsivonen/idna_adapter |
 | `indexmap` | 2.15.0 | Apache-2.0 OR MIT | https://github.com/indexmap-rs/indexmap |
-| `indoc` | 2.0.9 | MIT OR Apache-2.0 | https://github.com/dtolnay/indoc |
 | `inout` | 0.2.6 | MIT OR Apache-2.0 | https://github.com/RustCrypto/utils |
 | `ipnet` | 2.12.3 | MIT OR Apache-2.0 | https://github.com/krisprice/ipnet |
 | `itoa` | 1.0.19 | MIT OR Apache-2.0 | https://github.com/dtolnay/itoa |
@@ -122,7 +121,6 @@ Each crate remains under its own license; source and full license texts are avai
 | `lru-slab` | 0.1.3 | MIT OR Apache-2.0 OR Zlib | https://github.com/Ralith/lru-slab |
 | `maple-sdk` | 5.1.0 | MIT | https://github.com/MaplePrivacyLabs/Maple |
 | `memchr` | 2.8.4 | Unlicense OR MIT | https://github.com/BurntSushi/memchr |
-| `memoffset` | 0.9.1 | MIT | https://github.com/Gilnaa/memoffset |
 | `minimal-lexical` | 0.2.1 | MIT/Apache-2.0 | https://github.com/Alexhuszagh/minimal-lexical |
 | `mio` | 1.2.6 | MIT | https://github.com/tokio-rs/mio |
 | `nom` | 7.1.3 | MIT | https://github.com/Geal/nom |
@@ -145,11 +143,11 @@ Each crate remains under its own license; source and full license texts are avai
 | `potential_utf` | 0.1.6 | Unicode-3.0 | https://github.com/unicode-org/icu4x |
 | `powerfmt` | 0.2.1 | MIT OR Apache-2.0 | https://github.com/jhpratt/powerfmt |
 | `proc-macro2` | 1.0.107 | MIT OR Apache-2.0 | https://github.com/dtolnay/proc-macro2 |
-| `pyo3` | 0.27.2 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
-| `pyo3-build-config` | 0.27.2 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
-| `pyo3-ffi` | 0.27.2 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
-| `pyo3-macros` | 0.27.2 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
-| `pyo3-macros-backend` | 0.27.2 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
+| `pyo3` | 0.30.1 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
+| `pyo3-build-config` | 0.30.1 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
+| `pyo3-ffi` | 0.30.1 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
+| `pyo3-macros` | 0.30.1 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
+| `pyo3-macros-backend` | 0.30.1 | MIT OR Apache-2.0 | https://github.com/pyo3/pyo3 |
 | `quinn` | 0.11.12 | MIT OR Apache-2.0 | https://github.com/quinn-rs/quinn |
 | `quinn-proto` | 0.11.19 | MIT OR Apache-2.0 | https://github.com/quinn-rs/quinn |
 | `quinn-udp` | 0.5.16 | MIT OR Apache-2.0 | https://github.com/quinn-rs/quinn |
@@ -235,7 +233,6 @@ Each crate remains under its own license; source and full license texts are avai
 | `try-lock` | 0.2.5 | MIT | https://github.com/seanmonstar/try-lock |
 | `typenum` | 1.20.1 | MIT OR Apache-2.0 | https://github.com/paholg/typenum |
 | `unicode-ident` | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | https://github.com/dtolnay/unicode-ident |
-| `unindent` | 0.2.5 | MIT OR Apache-2.0 | https://github.com/dtolnay/indoc |
 | `universal-hash` | 0.6.1 | MIT OR Apache-2.0 | https://github.com/RustCrypto/traits |
 | `untrusted` | 0.7.1 | ISC | https://github.com/briansmith/untrusted |
 | `untrusted` | 0.9.0 | ISC | https://github.com/briansmith/untrusted |
