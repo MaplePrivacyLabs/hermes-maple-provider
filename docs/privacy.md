@@ -1,0 +1,65 @@
+# Privacy, Attestation & Data Path
+
+## Exact request and response path
+
+```text
+1. Hermes Agent (chat, tools, vision, auxiliary tasks)
+   │  uses MapleOpenAI / MapleAsyncOpenAI
+   │  base_url = https://maple.invalid/v1   (max_retries = 0)
+   ▼
+2. HermesMapleTransport / AsyncHermesMapleTransport
+   │  • rejects any host != maple.invalid and any route outside:
+   │    GET /v1/models (incl. /maple/models → /v1/models),
+   │    POST /v1/chat/completions, POST /v1/embeddings
+   │  • strips Authorization & Host; extracts Bearer key per request
+   ▼
+3. maple-sdk (in-process Rust OpenSecretClient via PyO3)
+   │  • verifies AWS Nitro attestation document + AWS certificate chain
+   │  • checks PCR0 allowlist (production by default)
+   │  • verifies Sigstore release evidence (PCR1/PCR2)
+   │  • negotiates X25519MLKEM768 + HKDF/ChaCha20 session (~3,570 s TTL)
+   │  • seals request headers, API key, and prompt body into Transport V2
+   ▼
+4. https://enclave.trymaple.ai  (AWS Nitro Enclave)
+   │  • decrypts inside the attested enclave
+   │  • streams encrypted response chunks back to maple-sdk
+   ▼
+5. HermesMapleTransport streams decrypted bytes incrementally to Hermes
+```
+
+## What traffic still leaves your machine
+
+This plugin adds **no analytics or telemetry**. The following network interactions still occur during normal operation:
+
+- **Attestation & session establishment:** `maple-sdk` connects over HTTPS to `https://enclave.trymaple.ai` (`/v3/session`) to fetch and verify the enclave's AWS Nitro attestation document and establish a Transport V2 encrypted session.
+- **Sigstore release-evidence verification:** `maple-sdk` checks release-evidence metadata in memory to verify enclave measurements.
+- **Attested model catalog:** `GET /v1/models` runs through the attested encrypted session with your explicit API key when listing models or validating setup credentials.
+- **Encrypted inference:** `POST /v1/chat/completions` and `POST /v1/embeddings` are sealed inside Transport V2 (`/v2/request`).
+
+## Credential and secret handling
+
+- `MAPLE_HERMES_API_KEY` is read on demand through Hermes's profile-scoped secret helpers (`agent.secret_scope.get_secret` / `hermes_cli.config.get_env_value`).
+- The plugin **never** reads `MAPLE_API_KEY` and **never** opens `.env` directly.
+- The API key is stripped from HTTP headers before entering `maple-sdk` and passed as a per-request argument; it is **not** cached on the shared `MapleClient` singleton.
+- In Hermes, the key persists in the active profile's `.env` file and runtime process environment. Input masking in CLI/Desktop is display masking only, not encryption at rest. Uninstalling the plugin does not revoke the key.
+
+## Caching honesty
+
+- **No TUF disk cache:** `maple-sdk` configures `TufConfig::production().without_cache()`. Release-evidence verification is cached **in memory only** per process — do not expect or rely on a TUF cache directory on disk.
+- **Provider cache namespace:** `maple-sdk` uses a random per-process 32-byte provider cache namespace by default. It is not written to `plugin-data/maple-provider/`.
+- **Model metadata cache:** Live `/v1/models` metadata (context windows, vision/tool flags, supported reasoning efforts) is held **in memory only**, keyed on `(active profile data_dir, backend_url, pcr0_env, SHA-256 prefix of API key)`, so profiles and keys never share cached catalog state.
+
+## What stays local in Hermes
+
+Hermes Agent continues to own its local runtime state inside your profile directory (`$HERMES_HOME`):
+
+- Session transcripts, memory files, tool outputs, and configuration (`config.yaml`, `.env`).
+- **Redacted failure dumps:** When an API call fails, Hermes's diagnostics may record redacted request bodies or partial outputs locally.
+- The plugin itself writes no secret files or custom logs to `plugin-data/maple-provider/`.
+
+## Fail-closed boundaries and caveats
+
+- **Sentinel containment (`maple.invalid`):** Because `maple.invalid` is an RFC 2606 reserved non-resolving domain and `probe_models()` / `supports_health_check=False` / `get_model_context_length()` keep metadata lookups inside the attested path, any accidental raw-HTTP probe outside `create_client()` fails locally instead of leaking plaintext traffic to `enclave.trymaple.ai`.
+- **No silent failover off Maple:** `classify_api_error` never returns `None` and sets `should_fallback=False` and `should_rotate_credential=False` on every error, including Nitro attestation failures.
+- **Explicit Hermes fallbacks and auxiliary overrides:** User-configured `fallback_chain` or `auxiliary.*` rules pointing at other providers can still route outside Maple. Additionally, if `create_client()` raises at agent startup, Hermes may fall back to another configured provider in `fallback_chain`.
+- **Custom provider bypass:** Configuring `provider: custom` with `base_url: https://enclave.trymaple.ai/v1` bypasses this plugin and does **not** perform Nitro attestation or Transport V2 encryption.
