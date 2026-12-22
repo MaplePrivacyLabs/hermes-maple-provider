@@ -233,8 +233,8 @@ class MapleOpenAI(OpenAI):
         del headers, custom_headers
 
     def cancel(self) -> None:
-        """Thread-safely cancel in-flight requests on this client's transport."""
-        self._maple_transport.cancel_active()
+        """Thread-safely cancel only this client's in-flight requests (not with_options siblings)."""
+        self._maple_transport.cancel_owner(self._maple_owner_id)
 
     def copy(self, *args: Any, **kwargs: Any) -> MapleOpenAI:
         """Clone options into a fresh lightweight client sharing this transport and cancel hook."""
@@ -305,8 +305,8 @@ class MapleAsyncOpenAI(AsyncOpenAI):
         del headers, custom_headers
 
     def cancel(self) -> None:
-        """Thread-safely cancel in-flight requests on this async client's transport."""
-        self._maple_transport.cancel_active()
+        """Thread-safely cancel only this client's in-flight requests."""
+        self._maple_transport.cancel_owner(self._maple_owner_id)
 
     def copy(self, *args: Any, **kwargs: Any) -> MapleAsyncOpenAI:
         """Clone options into a fresh lightweight async client sharing this transport and cancel hook."""

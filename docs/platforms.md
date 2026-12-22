@@ -8,7 +8,9 @@
 
 ## `maple-sdk` wheel matrix
 
-`maple-sdk` targets **seven wheels across five OS/architecture platforms**, built in CI with Sigstore build provenance and published to PyPI via OIDC Trusted Publishing:
+`maple-sdk` targets **seven wheels across five OS/architecture platforms**. Release intent: CI-built with Sigstore provenance + PyPI OIDC.
+
+**Current validation status:** macOS arm64 wheel is built locally and passes import + full 64-test sync/async stream suite on Python 3.11–3.14; Hermes 1.0.6 + current main `--install-deps` validate locally. Other targets are **build-only intended artifacts** until their CI runner attaches import/stream-smoke evidence:
 
 | Target wheel | OS / Arch | Python ABI | Verification policy |
 | --- | --- | --- | --- |
@@ -39,4 +41,4 @@ In multi-profile setups (such as a multiplexed Hermes gateway or Desktop serving
 - `maple_provider` resolves `plugin_data_dir("maple-provider")` on **every** session and catalog lookup (never cached across profile switches).
 - `MapleClient` singletons are keyed by `(backend_url, pcr0_env, str(data_dir))`, so two profiles never share an attestation client singleton.
 - Live `/v1/models` metadata caches are keyed by `(data_dir, backend_url, pcr0_env, key_hash)`, so two profiles — or two different keys within the same profile — never share cached catalog metadata or auth.
-- Use **one dedicated Maple API key per Hermes profile**. Clearing a key or uninstalling the plugin in one profile does not revoke the key in Maple; revoke retired keys at [app.maple.ai/settings/api](https://app.maple.ai/settings/api).
+- Use **one dedicated Maple API key per Hermes profile**. Clearing a key or uninstalling the plugin in one profile does not revoke the key in Maple; revoke retired keys at [app.maple.ai/settings/api/keys](https://app.maple.ai/settings/api/keys).

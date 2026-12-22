@@ -89,7 +89,7 @@ auxiliary:
    - CLI: run `hermes plugins config maple-provider` and clear `MAPLE_HERMES_API_KEY` (or remove the `MAPLE_HERMES_API_KEY` entry from that profile's environment file).
    - Desktop: open **Plugins → Maple → Settings**, clear **Maple API key**, and save.
 2. **Revoke the key in Maple:**
-   - Visit [app.maple.ai/settings/api](https://app.maple.ai/settings/api) and revoke the dedicated key created for this Hermes profile.
+   - Visit [app.maple.ai/settings/api/keys](https://app.maple.ai/settings/api/keys) and revoke the dedicated key created for this Hermes profile.
 3. **Uninstall the plugin (optional):**
    ```sh
    hermes plugins remove maple-provider
@@ -99,7 +99,7 @@ auxiliary:
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| **401 Unauthorized** / missing key | `MAPLE_HERMES_API_KEY` unset, mistyped, or revoked | Run `hermes plugins config maple-provider` and verify the key is active at [app.maple.ai/settings/api](https://app.maple.ai/settings/api). |
+| **401 Unauthorized** / missing key | `MAPLE_HERMES_API_KEY` unset, mistyped, or revoked | Run `hermes plugins config maple-provider` and verify the key is active at [app.maple.ai/settings/api/keys](https://app.maple.ai/settings/api/keys). |
 | **403 `model_not_available_on_plan`** | Account plan does not include Chat Completions or the chosen model | Confirm an eligible paid Maple plan at [app.maple.ai](https://app.maple.ai), or switch to a model included on your plan. This is not a bad API key. |
 | **403 `usage_limit_reached` / `free_tier_token_limit_exceeded`** | Plan quota or token limit exhausted | Check your plan limits at [app.maple.ai](https://app.maple.ai). |
 | **503 billing unconfirmed** | Maple could not transiently confirm billing status | Treated as transient `overloaded` (retryable); wait briefly and retry. Do not treat as an upgrade prompt. |

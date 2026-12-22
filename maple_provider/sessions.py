@@ -10,7 +10,6 @@ from typing import Any
 from urllib.parse import urlparse
 
 from agent.secret_scope import get_secret
-from hermes_cli.config import get_env_value
 
 from . import paths
 
@@ -168,11 +167,4 @@ def resolve_api_key(explicit_api_key: str | None = None) -> str:
         return explicit_api_key.strip()
 
     scoped = get_secret(API_KEY_ENV_VAR)
-    if isinstance(scoped, str) and scoped.strip():
-        return scoped.strip()
-
-    configured = get_env_value(API_KEY_ENV_VAR)
-    if isinstance(configured, str) and configured.strip():
-        return configured.strip()
-
-    return ""
+    return scoped.strip() if isinstance(scoped, str) and scoped.strip() else ""

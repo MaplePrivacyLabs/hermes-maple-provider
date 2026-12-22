@@ -11,6 +11,7 @@ from unittest.mock import Mock
 import httpx
 import openai
 import pytest
+from fakes import fake_maple_sdk as f
 from fakes.fake_maple_sdk import FakeMapleSDK
 from fixtures.support import (
     BASE_URL,
@@ -400,3 +401,75 @@ def test_agent_init_preserves_base_url_str_and_strict_client_propagates_failure(
             stub, KEY, BASE_URL, fallback_model=None, _provider_timeout=None
         )
     fallback_spy.assert_called_once()
+
+
+def test_with_options_cancel_is_owner_scoped_sync(profile, sdk):
+    import threading
+
+    c = profile.create_client(api_key=KEY)
+    child = c.with_options(timeout=7)
+    assert child._maple_transport is c._maple_transport
+    entered = threading.Event()
+
+    def slow(req):
+        entered.set()
+        assert req.cancel_token.wait(3)
+        raise f.MapleError("Cancelled", "child cancelled")
+
+    sdk.enqueue(slow)
+    errs = []
+
+    def run_child():
+        try:
+            child.chat.completions.create(
+                model="deepseek-v4-1-flash-1214",
+                messages=[{"role": "user", "content": "x"}],
+            )
+        except Exception as e:
+            errs.append(e)
+
+    th = threading.Thread(target=run_child)
+    th.start()
+    assert entered.wait(2)
+    # cancelling parent must NOT cancel child's in-flight request
+    c.cancel()
+    assert not sdk.requests[-1].cancel_token.is_cancelled
+    child.cancel()
+    th.join(3)
+    assert sdk.requests[-1].cancel_token.is_cancelled
+    assert errs
+
+
+def test_with_options_cancel_is_owner_scoped_async(profile, sdk):
+    import asyncio
+
+    c = profile.create_client(api_key=KEY)
+    entered = threading.Event()
+
+    def slow(req):
+        entered.set()
+        assert req.cancel_token.wait(3)
+        raise f.MapleError("Cancelled", "child cancelled")
+
+    sdk.enqueue(slow)
+
+    async def go():
+        ac = c.HERMES_ASYNC_CLIENT(c)
+        ach = ac.with_options(timeout=7)
+        assert ach._maple_transport is ac._maple_transport
+        task = asyncio.create_task(
+            ach.chat.completions.create(
+                model="deepseek-v4-1-flash-1214",
+                messages=[{"role": "user", "content": "x"}],
+            )
+        )
+        assert await asyncio.to_thread(entered.wait, 2)
+        ac.cancel()
+        await asyncio.sleep(0.05)
+        assert not task.done() and not sdk.requests[-1].cancel_token.is_cancelled
+        ach.cancel()
+        with pytest.raises(openai.APIConnectionError):
+            await task
+        assert sdk.requests[-1].cancel_token.is_cancelled
+
+    asyncio.run(go())

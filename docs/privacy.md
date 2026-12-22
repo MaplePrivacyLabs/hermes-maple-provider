@@ -22,9 +22,10 @@
    ▼
 4. https://enclave.trymaple.ai  (AWS Nitro Enclave)
    │  • decrypts inside the attested enclave
-   │  • streams encrypted response chunks back to maple-sdk
+   │  • sends the selected model input (prompts, tool content, images) to the upstream inference provider
+   │  • streams provider output back through the encrypted enclave session
    ▼
-5. HermesMapleTransport streams decrypted bytes incrementally to Hermes
+5. maple-sdk decrypts response chunks and HermesMapleTransport streams bytes incrementally to Hermes
 ```
 
 ## What traffic still leaves your machine
@@ -34,19 +35,19 @@ This plugin adds **no analytics or telemetry**. The following network interactio
 - **Attestation & session establishment:** `maple-sdk` connects over HTTPS to `https://enclave.trymaple.ai` (`/v3/session`) to fetch and verify the enclave's AWS Nitro attestation document and establish a Transport V2 encrypted session.
 - **Sigstore release-evidence verification:** `maple-sdk` checks release-evidence metadata in memory to verify enclave measurements.
 - **Attested model catalog:** `GET /v1/models` runs through the attested encrypted session with your explicit API key when listing models or validating setup credentials.
-- **Encrypted inference:** `POST /v1/chat/completions` and `POST /v1/embeddings` are sealed inside Transport V2 (`/v2/request`).
+- **Encrypted inference:** `POST /v1/chat/completions` and `POST /v1/embeddings` are sealed inside Transport V2 (`/v2/request`). Inside the enclave, plaintext model input is forwarded to the selected upstream inference provider; provider processing and retention are separate from Hermes/Maple.
+- **Logging:** Maple host diagnostics may retain coarse method/route/stage/outcome/reason/status/count metadata (not raw prompts, responses, or credentials), under host log-group retention policy. "No analytics" applies only to code added by this plugin.
 
 ## Credential and secret handling
 
-- `MAPLE_HERMES_API_KEY` is read on demand through Hermes's profile-scoped secret helpers (`agent.secret_scope.get_secret` / `hermes_cli.config.get_env_value`).
-- The plugin **never** reads `MAPLE_API_KEY` and **never** opens `.env` directly.
+- Apart from an explicitly supplied per-request key, `MAPLE_HERMES_API_KEY` is resolved only through `agent.secret_scope.get_secret`; the plugin never reads `MAPLE_API_KEY` and never opens `.env` directly.
 - The API key is stripped from HTTP headers before entering `maple-sdk` and passed as a per-request argument; it is **not** cached on the shared `MapleClient` singleton.
 - In Hermes, the key persists in the active profile's `.env` file and runtime process environment. Input masking in CLI/Desktop is display masking only, not encryption at rest. Uninstalling the plugin does not revoke the key.
 
 ## Caching honesty
 
 - **No TUF disk cache:** `maple-sdk` configures `TufConfig::production().without_cache()`. Release-evidence verification is cached **in memory only** per process — do not expect or rely on a TUF cache directory on disk.
-- **Provider cache namespace:** `maple-sdk` uses a random per-process 32-byte provider cache namespace by default. It is not written to `plugin-data/maple-provider/`.
+- **Provider cache namespace:** `maple-sdk` generates a random 32-byte provider-cache namespace per `MapleClient` instance (so per profile/backend env singleton); it is never persisted or written to `plugin-data/maple-provider/`. Cache partitioning is not a retention or unlinkability guarantee.
 - **Model metadata cache:** Live `/v1/models` metadata (context windows, vision/tool flags, supported reasoning efforts) is held **in memory only**, keyed on `(active profile data_dir, backend_url, pcr0_env, SHA-256 prefix of API key)`, so profiles and keys never share cached catalog state.
 
 ## What stays local in Hermes

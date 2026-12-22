@@ -311,6 +311,16 @@ class _ActiveRequestTracker:
         with self._lock:
             self._active.pop(req_id, None)
 
+    def cancel_owner(self, owner_id: object) -> None:
+        with self._lock:
+            entries = [entry for entry in self._active.values() if entry[0] == owner_id]
+        for _owner_id, token, sdk_response in entries:
+            try:
+                token.cancel()
+            except Exception:
+                pass
+            _safe_cancel_response(sdk_response)
+
     def cancel_all(self) -> None:
         with self._lock:
             entries = list(self._active.values())
@@ -494,8 +504,12 @@ class HermesMapleTransport(httpx.BaseTransport):
         self._tracker = _ActiveRequestTracker()
 
     def cancel_active(self) -> None:
-        """Cancel only in-flight requests owned by this transport instance."""
+        """Cancel all in-flight requests on this transport instance."""
         self._tracker.cancel_all()
+
+    def cancel_owner(self, owner_id: object) -> None:
+        """Cancel only requests owned by *owner_id* (a client/copy sharing this transport)."""
+        self._tracker.cancel_owner(owner_id)
 
     def close_owner(self, owner_id: object) -> None:
         """Close only in-flight responses started by *owner_id*; never touches the shared client."""
@@ -591,8 +605,12 @@ class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
         self._tracker = _ActiveRequestTracker()
 
     def cancel_active(self) -> None:
-        """Cancel only in-flight requests owned by this transport instance."""
+        """Cancel all in-flight requests on this transport instance."""
         self._tracker.cancel_all()
+
+    def cancel_owner(self, owner_id: object) -> None:
+        """Cancel only requests owned by *owner_id* (a client/copy sharing this transport)."""
+        self._tracker.cancel_owner(owner_id)
 
     def close_owner(self, owner_id: object) -> None:
         """Close only in-flight responses started by *owner_id*; never touches the shared client."""
