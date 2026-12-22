@@ -4,13 +4,20 @@
 
 | Gate | Result |
 | --- | --- |
-| Plugin pytest (FakeMapleSDK + Hermes 1.0.6 seams + real-wheel live loopback) | **132 passed** |
+| Plugin pytest (FakeMapleSDK + Hermes 1.0.6 seams + real-wheel live loopback) | **132 passed** (131 unit/seam + 1 live wheel) |
 | `ruff check .` | clean |
 | `scan_plugin` | safe (no findings/high; only test hardcoded loopback low in earlier run) |
 | `hermes plugins validate --install-deps` Hermes 1.0.6 (`b32b851`) + current main (`b1645bc`) | `ok=True`, warnings `[]`, `in_process`, `host_ready=False` using local wheel via `UV_FIND_LINKS` |
 | Native `maple-provider-native 0.2.0` loopback suite | **64 passed** on CPython 3.11, 3.12, 3.13, 3.14 (macOS arm64 wheel; `maple-sdk` git rev `6f14d258…`, Cargo.lock 284 pkgs) |
 | Real wheel → plugin encrypted loopback (sync+async SSE) | passed; 1 session / 3 requests |
 | Plugin repo scanner | safe (14 informational medium/low findings in tests/workflows, 0 high/critical) |
+
+## v0.2.0 embedded native migration
+
+- Plugin **`0.2.0`**, native **`maple-provider-native 0.2.0`**, tag **`v0.2.0` = `46f9483...`**; `Cargo.lock` pins Maple `maple-sdk` git `6f14d258…` (crates.io 5.1.0 predates v3 handshake).
+- Native wheel: `maple_provider_native-0.2.0-cp311-abi3-macosx_14_0_arm64.whl`; 64/64 loopback tests on CPython 3.11–3.14; live-wheel plugin loopback `1 session / 3 requests`; `verify validate --install-deps` green on Hermes 1.0.6 + main via `UV_FIND_LINKS`.
+- Release workflow: `.github/workflows/native-publish-pypi.yml` (validate → 7 wheels, 3.11+3.14 64-test suite → attest → `pypi-native` OIDC publish). PyPI pending publisher target: project `maple-provider-native`, repo `MaplePrivacyLabs/hermes-maple-provider`, workflow `native-publish-pypi.yml`, env `pypi-native`.
+- Maple PR #1982 remains **draft** (not merged); no Maple repo edits required for 0.2.0.
 
 ## Live enclave spike (real keys, 2026-12-22)
 
