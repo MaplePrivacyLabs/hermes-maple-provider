@@ -1,0 +1,22 @@
+manifest_version: 2
+kind: model-provider
+name: maple-provider
+version: "0.1.0"
+description: "Maple confidential inference for Hermes, attested and encrypted in process."
+author: MaplePrivacyLabs
+homepage: https://github.com/MaplePrivacyLabs/hermes-maple-provider
+license: MIT
+tags: [models, privacy, maple, confidential-computing]
+requires_hermes: ">=1.0.6"
+requires_env:
+  - name: MAPLE_HERMES_API_KEY
+    description: "Dedicated Maple API key (paid plan) from app.maple.ai/settings/api/keys/new"
+    url: https://app.maple.ai/settings/api/keys/new
+    secret: true
+config_schema:
+  api_key:
+    type: secret
+    env: MAPLE_HERMES_API_KEY
+    label: Maple API key
+    description: "Dedicated key for this Hermes profile (paid Maple plan required for chat)."
+    required: true
