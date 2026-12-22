@@ -58,4 +58,4 @@ Installed plugin into `~/.hermes`, configured model + Prod key, ran bundled `her
 
 ## Dry-run 7-target CI (2026-12-22)
 
-`native-publish-pypi.yml` `workflow_dispatch` dry_run=true on `main`: validate + mac arm64 + manylinux x64/arm64 + musllinux x64/arm64 + win_amd64 green (7×64 native tests on py3.11+3.14); Intel mac row slow-compiling on `macos-26-intel` (45m job timeout; rerun/label if needed). No publish.
+`native-publish-pypi.yml` `workflow_dispatch` dry_run=true on `main`: validate + mac arm64 + manylinux x64/arm64 + musllinux x64/arm64 + win_amd64 green (7×64 native tests on py3.11+3.14); Intel mac row (`macos-26-intel`) did not reach tests after ~49m (slow compile; build-only until runner passes; build timeout raised to 90m). No publish.
