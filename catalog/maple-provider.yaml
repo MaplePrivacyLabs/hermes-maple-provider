@@ -1,0 +1,17 @@
+# Draft entry for a PR to NousResearch/hermes-agent plugin-catalog/.
+# Update sha/version at release tag; omit tier and request Verified in the PR body.
+name: maple-provider
+title: Maple
+repo: https://github.com/MaplePrivacyLabs/hermes-maple-provider
+sha: 25b3b3d40fff7c0ee13666136c2b5db7159868bc
+maintainer: MaplePrivacyLabs
+default: false
+category: models
+requires_hermes: ">=1.0.6"
+version: "0.1.0"
+description: "Maple confidential inference with in-process Nitro attestation and streaming."
+docs_url: https://github.com/MaplePrivacyLabs/hermes-maple-provider#readme
+image: https://raw.githubusercontent.com/MaplePrivacyLabs/hermes-maple-provider/25b3b3d40fff7c0ee13666136c2b5db7159868bc/assets/maple.jpg
+capabilities:
+  requires_env:
+    - MAPLE_HERMES_API_KEY

@@ -1,0 +1,23 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Hermes 1.0.6 runtime
+        run: |
+          git clone --depth 1 --branch v1.0.6 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent
+          uv venv /tmp/hermes-venv --python 3.14
+          UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-agent --python /tmp/hermes-venv/bin/python
+          uv pip install --python /tmp/hermes-venv/bin/python pytest pytest-asyncio ruff
+      - name: Tests
+        run: |
+          git clone --depth 1 --branch v1.0.6 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-1.0.6
+          /tmp/hermes-venv/bin/python -m pytest -q tests
+          /tmp/hermes-venv/bin/ruff check .
+          /tmp/hermes-venv/bin/python tests/fakes/fake_maple_sdk.py
