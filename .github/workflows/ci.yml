@@ -158,7 +158,6 @@ jobs:
           UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-agent --python /tmp/hermes-venv/bin/python
 
           validate_home=$(mktemp -d)
-          trap 'rm -rf "$validate_home"' EXIT
           stderr_log="$validate_home/validate.stderr"
           stdout_json="$validate_home/validate.json"
           HERMES_HOME="$validate_home" UV_FIND_LINKS="$PWD/dist" \
