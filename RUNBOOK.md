@@ -1,4 +1,4 @@
-# Review handoff — v0.2.0 (local-only, no PyPI yet)
+# Review runbook — v0.2.0 (local-only, no PyPI yet)
 
 Self-contained Hermes provider: plugin + PyO3 wrapper (`native/`) + 7-target release workflow all in this repo. **No Maple repo changes required.** Maple draft #1982 is **closed/superseded** (reference only for the earlier `sdk/python`-in-Maple prototype).
 

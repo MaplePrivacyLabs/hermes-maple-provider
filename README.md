@@ -81,9 +81,9 @@ auxiliary:
     fallback_chain: []
 ```
 
-## Review handoff
+## Review runbook
 
-Local build/install + review map: [`HANDOFF.md`](HANDOFF.md).
+Local build/install + review map: [`RUNBOOK.md`](RUNBOOK.md).
 
 ## Validation
 
