@@ -55,3 +55,7 @@ Installed plugin into `~/.hermes`, configured model + Prod key, ran bundled `her
 - 403 plan gate (`model_not_available_on_plan`) / 503 billing-unconfirmed with an unentitled key (covered by fake/classifier tests).
 - Desktop plugin settings form paste/key-masking (key was provisioned via CLI + pm repair).
 - SSH/Docker/Cloud hosts; PyPI OIDC release; six non-arm64 wheels (build-only until CI runs).
+
+## Dry-run 7-target CI (2026-12-22)
+
+`native-publish-pypi.yml` `workflow_dispatch` dry_run=true on `main`: validate + mac arm64 + manylinux x64/arm64 + musllinux x64/arm64 + win_amd64 green (7×64 native tests on py3.11+3.14); Intel mac row slow-compiling on `macos-26-intel` (45m job timeout; rerun/label if needed). No publish.

@@ -3,7 +3,7 @@
 name: maple-provider
 title: Maple
 repo: https://github.com/MaplePrivacyLabs/hermes-maple-provider
-sha: 46f94832fa31392178f50773e3411c2d981b54c7
+sha: 60d671b03a399522d0f3c0ba54d9e6968593b608
 maintainer: MaplePrivacyLabs
 default: false
 category: models
@@ -11,7 +11,7 @@ requires_hermes: ">=1.0.6"
 version: "0.2.0"
 description: "Maple confidential inference with in-process Nitro attestation and streaming."
 docs_url: https://github.com/MaplePrivacyLabs/hermes-maple-provider#readme
-image: https://raw.githubusercontent.com/MaplePrivacyLabs/hermes-maple-provider/46f94832fa31392178f50773e3411c2d981b54c7/assets/maple.jpg
+image: https://raw.githubusercontent.com/MaplePrivacyLabs/hermes-maple-provider/60d671b03a399522d0f3c0ba54d9e6968593b608/assets/maple.jpg
 capabilities:
   requires_env:
     - MAPLE_HERMES_API_KEY
