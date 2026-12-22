@@ -64,7 +64,9 @@ def resolve_backend_config() -> tuple[str, str]:
             f"Invalid Maple backend URL {backend_url!r}: only https:// URLs with a valid host are allowed."
         )
     if parsed.username is not None or parsed.password is not None:
-        raise _config_error("Invalid Maple backend URL: embedded credentials are not allowed.")
+        raise _config_error(
+            "Invalid Maple backend URL: embedded credentials are not allowed."
+        )
 
     raw_pcr0 = os.environ.get(PCR0_ENV_VAR, "").strip().lower()
     pcr0_env = raw_pcr0 or DEFAULT_PCR0_ENV

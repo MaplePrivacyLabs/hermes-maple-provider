@@ -43,7 +43,9 @@ _STRIPPED_REQUEST_HEADERS = frozenset(
     }
 )
 
-_VALID_MAPLE_KINDS = frozenset({"Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"})
+_VALID_MAPLE_KINDS = frozenset(
+    {"Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"}
+)
 _EOF = object()
 
 
@@ -111,7 +113,9 @@ def map_maple_error(
     if isinstance(exc, _MapleTransportErrorMixin):
         if post_delta and not exc.post_delta:
             cls = _KIND_TO_EXCEPTION.get(exc.maple_kind, MapleProtocolError)
-            return cls(str(exc), maple_kind=exc.maple_kind, post_delta=True, request=request)
+            return cls(
+                str(exc), maple_kind=exc.maple_kind, post_delta=True, request=request
+            )
         if request is not None and getattr(exc, "_request", None) is None:
             exc._request = request  # type: ignore[attr-defined]
         return exc  # type: ignore[return-value]
@@ -123,14 +127,20 @@ def map_maple_error(
         return cls(msg, maple_kind=kind, post_delta=post_delta, request=request)
 
     if isinstance(exc, TimeoutError):
-        return MapleTimeoutError(str(exc) or "Maple request timed out", post_delta=post_delta, request=request)
+        return MapleTimeoutError(
+            str(exc) or "Maple request timed out",
+            post_delta=post_delta,
+            request=request,
+        )
 
     return None
 
 
 def _is_sse_response(headers: list[tuple[str, str]]) -> bool:
     for name, value in headers:
-        if name.lower() == "content-type" and value.lower().startswith("text/event-stream"):
+        if name.lower() == "content-type" and value.lower().startswith(
+            "text/event-stream"
+        ):
             return True
     return False
 
@@ -164,7 +174,11 @@ def _resolve_timeouts(
     default_request_timeout_s: float,
     default_stream_idle_timeout_s: float,
 ) -> tuple[float, float]:
-    ext = request.extensions.get("timeout") if isinstance(request.extensions, dict) else None
+    ext = (
+        request.extensions.get("timeout")
+        if isinstance(request.extensions, dict)
+        else None
+    )
     if not isinstance(ext, dict):
         return default_request_timeout_s, default_stream_idle_timeout_s
 
@@ -203,7 +217,9 @@ def _prepare_request_parts(
     if request.url.query:
         query_str = request.url.query.decode("ascii", errors="strict")
         if "://" in query_str:
-            raise MapleConfigError("Absolute URL in query string is not allowed.", request=request)
+            raise MapleConfigError(
+                "Absolute URL in query string is not allowed.", request=request
+            )
         target_path = f"{target_path}?{query_str}"
 
     api_key = ""
@@ -363,7 +379,9 @@ class _MapleSyncByteStream(httpx.SyncByteStream):
                 yield raw
             self._exhausted = True
         except Exception as exc:
-            mapped = map_maple_error(exc, post_delta=self._post_delta, request=self._request)
+            mapped = map_maple_error(
+                exc, post_delta=self._post_delta, request=self._request
+            )
             if mapped is not None:
                 raise mapped from exc
             raise
@@ -414,7 +432,9 @@ class _MapleAsyncByteStream(httpx.AsyncByteStream):
                     self._post_delta = True
                 yield raw
         except Exception as exc:
-            mapped = map_maple_error(exc, post_delta=self._post_delta, request=self._request)
+            mapped = map_maple_error(
+                exc, post_delta=self._post_delta, request=self._request
+            )
             if mapped is not None:
                 raise mapped from exc
             raise
@@ -459,19 +479,27 @@ class HermesMapleTransport(httpx.BaseTransport):
         self._tracker.close_all()
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        method, target_path, forwarded_headers, api_key = _prepare_request_parts(request)
+        method, target_path, forwarded_headers, api_key = _prepare_request_parts(
+            request
+        )
         if not api_key:
             return _missing_api_key_response(request)
 
         raw_body = request.read()
-        body: bytes | None = None if (method == "GET" and not raw_body) else bytes(raw_body)
+        body: bytes | None = (
+            None if (method == "GET" and not raw_body) else bytes(raw_body)
+        )
         req_timeout_s, idle_timeout_s = _resolve_timeouts(
             request,
             default_request_timeout_s=self._default_request_timeout_s,
             default_stream_idle_timeout_s=self._default_stream_idle_timeout_s,
         )
 
-        owner_id = request.extensions.get("maple_owner_id") if isinstance(request.extensions, dict) else None
+        owner_id = (
+            request.extensions.get("maple_owner_id")
+            if isinstance(request.extensions, dict)
+            else None
+        )
         try:
             sdk_client = sessions.get_client()
         except Exception as exc:
@@ -503,7 +531,9 @@ class HermesMapleTransport(httpx.BaseTransport):
         if not self._tracker.attach_response(req_id, sdk_response):
             _safe_cancel_response(sdk_response)
             _safe_close_response(sdk_response)
-            raise MapleCancelledError("Maple request cancelled", post_delta=False, request=request)
+            raise MapleCancelledError(
+                "Maple request cancelled", post_delta=False, request=request
+            )
 
         resp_headers = [(str(k), str(v)) for k, v in sdk_response.headers]
         stream = _MapleSyncByteStream(
@@ -546,19 +576,27 @@ class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
         self._tracker.close_all()
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
-        method, target_path, forwarded_headers, api_key = _prepare_request_parts(request)
+        method, target_path, forwarded_headers, api_key = _prepare_request_parts(
+            request
+        )
         if not api_key:
             return _missing_api_key_response(request)
 
         raw_body = await request.aread()
-        body: bytes | None = None if (method == "GET" and not raw_body) else bytes(raw_body)
+        body: bytes | None = (
+            None if (method == "GET" and not raw_body) else bytes(raw_body)
+        )
         req_timeout_s, idle_timeout_s = _resolve_timeouts(
             request,
             default_request_timeout_s=self._default_request_timeout_s,
             default_stream_idle_timeout_s=self._default_stream_idle_timeout_s,
         )
 
-        owner_id = request.extensions.get("maple_owner_id") if isinstance(request.extensions, dict) else None
+        owner_id = (
+            request.extensions.get("maple_owner_id")
+            if isinstance(request.extensions, dict)
+            else None
+        )
         try:
             sdk_client = await asyncio.to_thread(sessions.get_client)
         except Exception as exc:
@@ -591,7 +629,9 @@ class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
         if not self._tracker.attach_response(req_id, sdk_response):
             _safe_cancel_response(sdk_response)
             _safe_close_response(sdk_response)
-            raise MapleCancelledError("Maple request cancelled", post_delta=False, request=request)
+            raise MapleCancelledError(
+                "Maple request cancelled", post_delta=False, request=request
+            )
 
         resp_headers = [(str(k), str(v)) for k, v in sdk_response.headers]
         stream = _MapleAsyncByteStream(

@@ -126,7 +126,7 @@ def _positive_int(value: Any) -> int | None:
         return None
     try:
         ival = int(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return ival if ival > 0 else None
 
@@ -154,7 +154,9 @@ def _parse_reasoning_spec(raw: Any) -> MapleReasoningSpec | None:
         return None
     mandatory = bool(raw.get("mandatory", False))
     default_enabled = bool(raw.get("default_enabled", mandatory))
-    supported = _normalize_supported_efforts(raw.get("supported_efforts"), mandatory=mandatory)
+    supported = _normalize_supported_efforts(
+        raw.get("supported_efforts"), mandatory=mandatory
+    )
     raw_default = str(raw.get("default_effort") or "").strip().lower()
     default_effort = raw_default if raw_default in supported else None
     return MapleReasoningSpec(
@@ -178,7 +180,9 @@ def _parse_model_item(item: Any) -> MapleModelRecord | None:
     raw_tasks = item.get("tasks")
     tasks_lower: set[str] = set()
     if isinstance(raw_tasks, Sequence) and not isinstance(raw_tasks, (str, bytes)):
-        tasks_lower = {str(t or "").strip().lower() for t in raw_tasks if str(t or "").strip()}
+        tasks_lower = {
+            str(t or "").strip().lower() for t in raw_tasks if str(t or "").strip()
+        }
         if "generate" not in tasks_lower:
             return None
         if tasks_lower & _EXCLUDED_TASKS:
@@ -253,7 +257,9 @@ def _is_fresh(snapshot: _CatalogSnapshot) -> bool:
     return (time.monotonic() - snapshot.fetched_at) < DEFAULT_CATALOG_TTL_S
 
 
-def _store_snapshot(api_key: str, records: list[MapleModelRecord]) -> _CatalogSnapshot | None:
+def _store_snapshot(
+    api_key: str, records: list[MapleModelRecord]
+) -> _CatalogSnapshot | None:
     dir_key = _scope_dir_key()
     if dir_key is None:
         return None
@@ -281,7 +287,11 @@ def _current_snapshot(explicit_api_key: str | None = None) -> _CatalogSnapshot |
     try:
         key = sessions.resolve_api_key(explicit_api_key)
     except Exception:
-        key = (explicit_api_key or "").strip() if isinstance(explicit_api_key, str) else ""
+        key = (
+            (explicit_api_key or "").strip()
+            if isinstance(explicit_api_key, str)
+            else ""
+        )
 
     with _LOCK:
         if key:
@@ -341,7 +351,11 @@ def get_supported_reasoning_efforts(model: str | None) -> tuple[str, ...] | None
     rec = get_model_record(model)
     if rec is None:
         return None
-    if not rec.supports_reasoning or rec.reasoning is None or not rec.reasoning.supported_efforts:
+    if (
+        not rec.supports_reasoning
+        or rec.reasoning is None
+        or not rec.reasoning.supported_efforts
+    ):
         return ()
     return rec.reasoning.supported_efforts
 
@@ -360,7 +374,11 @@ def _parse_reasoning_config(reasoning_config: Any) -> tuple[bool | None, str | N
     if isinstance(reasoning_config, Mapping):
         raw_enabled = reasoning_config.get("enabled")
         raw_effort = reasoning_config.get("effort")
-        effort = str(raw_effort).strip().lower() if isinstance(raw_effort, str) and raw_effort.strip() else None
+        effort = (
+            str(raw_effort).strip().lower()
+            if isinstance(raw_effort, str) and raw_effort.strip()
+            else None
+        )
         if raw_enabled is False or effort in {"none", "off", "disabled"}:
             return False, "none"
         if raw_enabled is True:
@@ -477,7 +495,9 @@ def _request_models_payload(
 ) -> tuple[int, Any] | None:
     transport = HermesMapleTransport()
     try:
-        with httpx.Client(transport=transport, timeout=timeout, follow_redirects=False) as client:
+        with httpx.Client(
+            transport=transport, timeout=timeout, follow_redirects=False
+        ) as client:
             resp = client.get(
                 url,
                 headers={
@@ -508,7 +528,9 @@ def fetch_models(
     if not key:
         return None
 
-    url = _models_endpoint_url(base_url, default_base_url=default_base_url, models_url=models_url)
+    url = _models_endpoint_url(
+        base_url, default_base_url=default_base_url, models_url=models_url
+    )
     result = _request_models_payload(key, url, timeout=timeout)
     if result is None:
         return None
@@ -530,8 +552,12 @@ def probe_models(
     timeout: float = 5.0,
 ) -> tuple[list[str] | None, str, str]:
     """Answer Hermes's `/models` probe via attested transport; return 3-tuple even on failure."""
-    resolved_base = (base_url or default_base_url).strip().rstrip("/") or default_base_url
-    probed_url = _models_endpoint_url(resolved_base, default_base_url=default_base_url, models_url=models_url)
+    resolved_base = (base_url or default_base_url).strip().rstrip(
+        "/"
+    ) or default_base_url
+    probed_url = _models_endpoint_url(
+        resolved_base, default_base_url=default_base_url, models_url=models_url
+    )
     ids = fetch_models(
         api_key=api_key,
         base_url=resolved_base,
@@ -555,7 +581,9 @@ def validate_setup_api_key(
     if not token:
         return False
 
-    url = _models_endpoint_url(base_url, default_base_url=default_base_url, models_url=models_url)
+    url = _models_endpoint_url(
+        base_url, default_base_url=default_base_url, models_url=models_url
+    )
     result = _request_models_payload(token, url, timeout=timeout)
     if result is None:
         return False

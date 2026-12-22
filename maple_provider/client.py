@@ -119,7 +119,9 @@ class _MapleAsyncHttpxClient(httpx.AsyncClient):
     def is_closed(self) -> bool:
         return self._maple_closed or super().is_closed
 
-    async def send(self, request: httpx.Request, *args: Any, **kwargs: Any) -> httpx.Response:
+    async def send(
+        self, request: httpx.Request, *args: Any, **kwargs: Any
+    ) -> httpx.Response:
         if self._maple_closed:
             raise RuntimeError("Cannot send a request, as the client has been closed.")
         request.extensions["maple_owner_id"] = self._maple_owner_id
@@ -239,7 +241,11 @@ class MapleOpenAI(OpenAI):
         extra = dict(kwargs.pop("_extra_kwargs", {}) or {})
         extra.setdefault("_maple_transport", self._maple_transport)
         kwargs["_extra_kwargs"] = extra
-        if "_enforce_credentials" not in kwargs and not self.api_key and self._api_key_provider is None:
+        if (
+            "_enforce_credentials" not in kwargs
+            and not self.api_key
+            and self._api_key_provider is None
+        ):
             kwargs["_enforce_credentials"] = False
         return super().copy(*args, **kwargs)
 
@@ -278,7 +284,9 @@ class MapleAsyncOpenAI(AsyncOpenAI):
         if isinstance(explicit_transport, AsyncHermesMapleTransport):
             transport = explicit_transport
         else:
-            transport = _extract_async_transport(provided_http) or AsyncHermesMapleTransport()
+            transport = (
+                _extract_async_transport(provided_http) or AsyncHermesMapleTransport()
+            )
 
         self._maple_owner_id = object()
         self._maple_transport = transport
@@ -307,7 +315,11 @@ class MapleAsyncOpenAI(AsyncOpenAI):
         if self._real_client is not None:
             extra.setdefault("_real_client", self._real_client)
         kwargs["_extra_kwargs"] = extra
-        if "_enforce_credentials" not in kwargs and not self.api_key and self._api_key_provider is None:
+        if (
+            "_enforce_credentials" not in kwargs
+            and not self.api_key
+            and self._api_key_provider is None
+        ):
             kwargs["_enforce_credentials"] = False
         return super().copy(*args, **kwargs)
 
