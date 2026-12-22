@@ -81,6 +81,10 @@ auxiliary:
     fallback_chain: []
 ```
 
+## Review handoff
+
+Local build/install + review map: [`HANDOFF.md`](HANDOFF.md).
+
 ## Validation
 
 Local gates + live Dev/Prod enclave + Hermes CLI/Desktop evidence: [`docs/validation.md`](docs/validation.md).
