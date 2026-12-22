@@ -1,6 +1,6 @@
 # hermes-maple-provider — agent guide
 
-V1 model-provider plugin for Hermes `>=1.0.6`: `maple.invalid` sentinel + `HermesMapleTransport` over `maple_provider_native` (attestation/encryption in process). No proxy, no ports, no Work card.
+V0.2 model-provider plugin for Hermes `>=1.0.6`: `maple.invalid` sentinel + `HermesMapleTransport` over embedded `native/` (`maple_provider_native`, git-pinned Maple `maple-sdk` @ `6f14d258`) (attestation/encryption in process). No proxy, no ports, no Work card.
 
 ## Environment
 - Hermes 1.0.6 venv (Python 3.14.5): `/Users/admin/workspaces/hermes-plugin/state/hermes-research/venv` (`venv/bin/pytest`, `venv/bin/hermes`, `venv/bin/ruff`).
@@ -14,4 +14,6 @@ V1 model-provider plugin for Hermes `>=1.0.6`: `maple.invalid` sentinel + `Herme
 - Scanner-safe test keys: `maple-test-key-*` (never `sk-`/`ghp_`/`AKIA`); never read `.env` directly.
 - `classify_api_error` never returns `None`; every row `should_fallback=False`, `should_rotate_credential=False`.
 - `pyproject.toml`: `[project]` only (no build-system/dev groups); test deps in `requirements-dev.txt`.
-- Test: `venv/bin/pytest`; lint: `venv/bin/ruff check .`; validate: `UV_FIND_LINKS=/Users/admin/workspaces/hermes-plugin/maple/sdk/python/target/wheels venv/bin/hermes plugins validate . --install-deps`.
+- Plugin tests: `venv/bin/pytest -q tests` (131 fake/seam + 1 real-wheel if installed); lint `venv/bin/ruff check .`.
+- Native: `cd native && cargo fmt --check && cargo test/--locked`, build wheel with `maturin build --release --locked --out /tmp/maple-native-dist` (Nix shell has Rust 1.94.1), tests `python -m pytest -q` on 3.11–3.14.
+- Validate: `UV_FIND_LINKS=/tmp/maple-native-dist venv/bin/hermes plugins validate . --install-deps --json`.

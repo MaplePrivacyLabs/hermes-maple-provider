@@ -3,20 +3,128 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
 jobs:
-  test:
-    runs-on: ubuntu-latest
+  plugin-tests:
+    name: plugin (${{ matrix.hermes }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        hermes: [v1.0.6, main]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Hermes 1.0.6 runtime
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - name: Hermes ${{ matrix.hermes }} + plugin tests
         run: |
-          git clone --depth 1 --branch v1.0.6 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ matrix.hermes }}" https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent
           uv venv /tmp/hermes-venv --python 3.14
           UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-agent --python /tmp/hermes-venv/bin/python
           uv pip install --python /tmp/hermes-venv/bin/python pytest pytest-asyncio ruff
-      - name: Tests
-        run: |
           /tmp/hermes-venv/bin/python -m pytest -q tests
           /tmp/hermes-venv/bin/ruff check .
           /tmp/hermes-venv/bin/python tests/fakes/fake_maple_sdk.py
+
+  native:
+    name: native binding
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable action
+        with:
+          toolchain: 1.94.1
+          components: rustfmt, clippy
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Lint + build locked wheel
+        env:
+          RUSTUP_TOOLCHAIN: 1.94.1
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          uv venv .venv --python 3.11
+          uv pip install --python .venv/bin/python maturin==1.17.0 twine==7.0.0
+          .venv/bin/maturin build --release --locked --out dist
+          .venv/bin/twine check dist/*.whl
+      - name: Full native loopback suite (3.11 + 3.14)
+        run: |
+          set -euo pipefail
+          for py in 3.11 3.14; do
+            venv="/tmp/native-$py"; uv venv "$venv" --python "$py"
+            uv pip install --python "$venv/bin/python" --no-deps dist/*.whl
+            uv pip install --python "$venv/bin/python" pytest==9.2.0 'cryptography>=47'
+            "$venv/bin/python" -I -c 'import maple_provider_native; assert maple_provider_native.__version__ == "0.2.0"; assert maple_provider_native.MapleClient()'
+            "$venv/bin/python" -m pytest -q tests
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-wheel
+          path: native/dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  live-wheel:
+    name: live wheel + Hermes (${{ matrix.hermes }})
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        hermes: [v1.0.6, main]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+          enable-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-wheel
+          path: dist
+      - name: Validate plugin with local native wheel + real-wheel loopback
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch "${{ matrix.hermes }}" https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent
+          uv venv /tmp/hermes-venv --python 3.14
+          UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-agent --python /tmp/hermes-venv/bin/python
+          uv pip install --python /tmp/hermes-venv/bin/python pytest pytest-asyncio ruff dist/*.whl
+          UV_FIND_LINKS="$PWD/dist" /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json > /tmp/validate.json
+          /tmp/hermes-venv/bin/python - <<'PY'
+          import json
+          d = json.load(open("/tmp/validate.json"))
+          assert d["ok"] and not d["warnings"], d
+          assert d["isolation"]["verdict"] == "in_process"
+          PY
+          /tmp/hermes-venv/bin/python -m pytest -q tests/test_live_wheel_loopback.py

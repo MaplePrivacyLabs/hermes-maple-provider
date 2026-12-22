@@ -140,20 +140,21 @@ def make_cancel_token(sdk_client: Any = None) -> Any:
         if callable(token_cls):
             return token_cls()
 
+    with _LOCK:
+        has_custom_factory = _SDK_FACTORY is not None
+    if has_custom_factory:
+        return _LocalCancelToken()
+
     injected = sys.modules.get("maple_provider_native")
     if injected is not None:
         token_cls = getattr(injected, "CancelToken", None)
         if callable(token_cls):
             return token_cls()
 
-    with _LOCK:
-        has_custom_factory = _SDK_FACTORY is not None
-
-    if not has_custom_factory:
-        sdk = _load_native_module()
-        token_cls = getattr(sdk, "CancelToken", None)
-        if callable(token_cls):
-            return token_cls()
+    sdk = _load_native_module()
+    token_cls = getattr(sdk, "CancelToken", None)
+    if callable(token_cls):
+        return token_cls()
 
     return _LocalCancelToken()
 
