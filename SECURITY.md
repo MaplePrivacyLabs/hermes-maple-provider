@@ -6,15 +6,15 @@ Please report security vulnerabilities privately to Maple Privacy Labs rather th
 
 - Email: **security@opensecret.cloud** (or private security advisory on `MaplePrivacyLabs/hermes-maple-provider` / `MaplePrivacyLabs/Maple`).
 
-Include the Hermes version, plugin version (`maple-provider`), `maple-sdk` version, OS/architecture, and minimal reproduction steps. Do not include live Maple API keys or sensitive user prompts in reports.
+Include the Hermes version, plugin version (`maple-provider`), `maple-provider-native` version, OS/architecture, and minimal reproduction steps. Do not include live Maple API keys or sensitive user prompts in reports.
 
 ## Security architecture & guarantees
 
-- **In-process attestation and encryption:** Requests from Hermes target only the RFC 2606 non-resolving sentinel `https://maple.invalid/v1`. `HermesMapleTransport` and `AsyncHermesMapleTransport` reject any foreign host or unlisted path and hand allowed requests directly to `maple-sdk` (`OpenSecretClient`) in process.
+- **In-process attestation and encryption:** Requests from Hermes target only the RFC 2606 non-resolving sentinel `https://maple.invalid/v1`. `HermesMapleTransport` and `AsyncHermesMapleTransport` reject any foreign host or unlisted path and hand allowed requests directly to `maple-provider-native` (`OpenSecretClient`) in process.
 - **Fail-closed attestation:** AWS Nitro attestation documents, the AWS certificate chain, PCR0 allowlists (`production` by default), and Sigstore release evidence are verified before any API key or prompt leaves the client. Attestation failures map to non-retryable `server_error` with `should_fallback=False` and `should_rotate_credential=False` (never `ssl_cert_verification`, so Hermes does not suggest weakening TLS CA settings).
 - **No silent failover off Maple:** `classify_api_error` never returns `None` and sets `should_fallback=False` and `should_rotate_credential=False` on every verdict.
 - **HTTPS-only backend policy:** `MAPLE_SDK_BACKEND` defaults to `https://enclave.trymaple.ai` and strictly rejects `http://` URLs (`allow_insecure_loopback=False` is always enforced by the plugin).
-- **Per-request credential handling:** `MAPLE_HERMES_API_KEY` is read through Hermes's `agent.secret_scope.get_secret` only, stripped from outgoing HTTP headers, and passed per request into `maple-sdk`. It is never stored on the shared `MapleClient` singleton, and `MAPLE_API_KEY` is never read.
+- **Per-request credential handling:** `MAPLE_HERMES_API_KEY` is read through Hermes's `agent.secret_scope.get_secret` only, stripped from outgoing HTTP headers, and passed per request into `maple-provider-native`. It is never stored on the shared `MapleClient` singleton, and `MAPLE_API_KEY` is never read.
 
 ## Known boundaries and operational caveats
 

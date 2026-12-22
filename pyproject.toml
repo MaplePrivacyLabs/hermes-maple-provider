@@ -1,13 +1,13 @@
 [project]
 name = "hermes-maple-provider"
-version = "0.1.0"
+version = "0.2.0"
 description = "Maple confidential inference model-provider plugin for Hermes Agent"
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Maple Privacy Labs" }]
 requires-python = ">=3.11"
 dependencies = [
-  "maple-sdk>=0.1,<1",
+  "maple-provider-native>=0.2,<0.3",
 ]
 
 [project.urls]

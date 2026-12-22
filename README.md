@@ -4,7 +4,7 @@
 
 In-process **Maple confidential inference** model-provider plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) (`>=1.0.6`).
 
-Attestation (AWS Nitro enclave verification, PCR0 allowlist, and Sigstore release evidence) and end-to-end Transport V2 encryption (`X25519MLKEM768` + HKDF/ChaCha20) run **inside the Hermes process** via the zero-dependency [`maple-sdk`](https://pypi.org/project/maple-sdk/) PyO3 wheel. No Maple Work install, no `maple-agent proxy`, no local loopback ports, and no Docker host networking are needed.
+Attestation (AWS Nitro enclave verification, PCR0 allowlist, and Sigstore release evidence) and end-to-end Transport V2 encryption (`X25519MLKEM768` + HKDF/ChaCha20) run **inside the Hermes process** via the zero-dependency [`maple-provider-native`](https://pypi.org/project/maple-provider-native/) PyO3 wheel. No Maple Work install, no `maple-agent proxy`, no local loopback ports, and no Docker host networking are needed.
 
 ## Architecture & data path
 
@@ -16,7 +16,7 @@ Hermes Agent (main loop, tools, vision, auxiliary tasks)
             • allowlists GET /v1/models (+ /maple/models → /v1/models),
               POST /v1/chat/completions, POST /v1/embeddings
             • strips Authorization / Host; passes Bearer key per request only
-            └─ maple-sdk (in-process Rust/PyO3 OpenSecretClient)
+            └─ maple-provider-native (PyO3 over Maple Rust maple-sdk)
                  • verifies Nitro attestation + AWS root chain + PCR0 + Sigstore release evidence
                  • establishes X25519MLKEM768 session (~3,570 s TTL)
                  • encrypts every request & streams decrypted response chunks
@@ -25,13 +25,13 @@ Hermes Agent (main loop, tools, vision, auxiliary tasks)
 
 ## Four-step setup (Desktop, CLI, SSH, Docker, Hermes Cloud)
 
-1. **Install the plugin and accept the `maple-sdk` dependency:**
+1. **Install the plugin and accept the `maple-provider-native` dependency:**
    ```sh
    hermes plugins install maple-provider
    # Headless / SSH / Docker / Cloud:
    hermes plugins install maple-provider --yes-deps
    ```
-   Or install **Maple** from the Hermes Desktop Plugins catalog and accept the `maple-sdk` Python dependency prompt.
+   Or install **Maple** from the Hermes Desktop Plugins catalog and accept the `maple-provider-native` Python dependency prompt.
 2. **Confirm a paid Maple plan and create a dedicated API key:**
    Sign in at [app.maple.ai](https://app.maple.ai), verify your account has an eligible **paid Maple plan**, and create one dedicated key for this Hermes profile at [app.maple.ai/settings/api/keys/new](https://app.maple.ai/settings/api/keys/new). Copy it before dismissing the modal (keys are shown once).
 3. **Configure your key for this Hermes profile:**
@@ -95,7 +95,7 @@ Local gates + live Dev/Prod enclave + Hermes CLI/Desktop evidence: [`docs/valida
 - **Local files and failure dumps:** This plugin adds no analytics and logs no API keys. Attestation, Sigstore release-evidence checks, model-list fetches, and encrypted inference requests still occur. Hermes itself may write local conversation history and redacted request/response failure dumps to your Hermes profile directory.
 - **Sentinel host & `hermes doctor`:** `https://maple.invalid/v1` is an intentional RFC 2606 non-resolving sentinel so any stray raw-HTTP probe dies locally instead of leaking plaintext traffic. `supports_health_check` is `False`, so `hermes doctor` skips raw `/models` probes cleanly.
 - **Startup fallback caveat:** `create_client()` is lazy and performs no network I/O or attestation during initialization. However, if client construction raises at agent startup, Hermes may still fall back to another configured entry in `fallback_chain`.
-- **Retries and duplicate-send honesty:** OpenAI SDK internal retries are disabled (`max_retries=0`), and Maple error classification always sets `should_fallback=False` and `should_rotate_credential=False`. For empty streams, pre-delta 5xx responses, and partial tool calls, Hermes uses up to two stream attempts; other configured retry loops may add attempts. `maple-sdk` adds at most one exact-contract recovery resend on `x-opensecret-error-contract` session errors. Non-classifier paths (prompt-cache warmer, `model_cost_guard` pricing, fast titling, catalog-miss probes) stay on `.invalid` or the scoped catalog. Inference is **not** exactly-once.
+- **Retries and duplicate-send honesty:** OpenAI SDK internal retries are disabled (`max_retries=0`), and Maple error classification always sets `should_fallback=False` and `should_rotate_credential=False`. For empty streams, pre-delta 5xx responses, and partial tool calls, Hermes uses up to two stream attempts; other configured retry loops may add attempts. `maple-provider-native` adds at most one exact-contract recovery resend on `x-opensecret-error-contract` session errors. Non-classifier paths (prompt-cache warmer, `model_cost_guard` pricing, fast titling, catalog-miss probes) stay on `.invalid` or the scoped catalog. Inference is **not** exactly-once.
 - **Hidden development backend override:** For internal dev-enclave testing only, `MAPLE_SDK_BACKEND` and `MAPLE_SDK_PCR0_ENV=development` may be set in the environment. They are intentionally omitted from `plugin.yaml` and Desktop settings; insecure `http://` URLs are rejected unconditionally.
 
 ## Documentation

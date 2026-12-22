@@ -8,7 +8,7 @@
 
 ## Step-by-step installation
 
-### 1. Install `maple-provider` and accept `maple-sdk`
+### 1. Install `maple-provider` and accept `maple-provider-native`
 
 Interactive CLI:
 
@@ -16,7 +16,7 @@ Interactive CLI:
 hermes plugins install maple-provider
 ```
 
-Accept the prompt to install the `maple-sdk` Python dependency.
+Accept the prompt to install the `maple-provider-native` Python dependency.
 
 Headless environments (SSH, Docker, CI, Hermes Cloud):
 
@@ -24,7 +24,7 @@ Headless environments (SSH, Docker, CI, Hermes Cloud):
 hermes plugins install maple-provider --yes-deps
 ```
 
-Hermes Desktop: open **Plugins → Catalog**, choose **Maple**, and confirm installation of the `maple-sdk` dependency.
+Hermes Desktop: open **Plugins → Catalog**, choose **Maple**, and confirm installation of the `maple-provider-native` dependency.
 
 ### 2. Configure `MAPLE_HERMES_API_KEY`
 
@@ -103,7 +103,7 @@ auxiliary:
 | **403 `model_not_available_on_plan`** | Account plan does not include Chat Completions or the chosen model | Confirm an eligible paid Maple plan at [app.maple.ai](https://app.maple.ai), or switch to a model included on your plan. This is not a bad API key. |
 | **403 `usage_limit_reached` / `free_tier_token_limit_exceeded`** | Plan quota or token limit exhausted | Check your plan limits at [app.maple.ai](https://app.maple.ai). |
 | **503 billing unconfirmed** | Maple could not transiently confirm billing status | Treated as transient `overloaded` (retryable); wait briefly and retry. Do not treat as an upgrade prompt. |
-| **Attestation failure** (`server_error`, non-retryable) | Enclave Nitro attestation, PCR0 policy, or Sigstore release evidence failed verification | Fail-closed by design. Check that `MAPLE_SDK_BACKEND` and `MAPLE_SDK_PCR0_ENV` are not mis-paired in your shell environment, and update `maple-sdk` / `maple-provider` if enclave releases rotated. |
+| **Attestation failure** (`server_error`, non-retryable) | Enclave Nitro attestation, PCR0 policy, or Sigstore release evidence failed verification | Fail-closed by design. Check that `MAPLE_SDK_BACKEND` and `MAPLE_SDK_PCR0_ENV` are not mis-paired in your shell environment, and update `maple-provider-native` / `maple-provider` if enclave releases rotated. |
 | **Plugin refused under `plugins.isolation: host`** | Host isolation refuses profiles that override `create_client()` | Switch back to default `plugins.isolation: in_process`. |
 | **`hermes doctor` shows Maple `(key configured)` without an HTTP check** | Intentional (`supports_health_check=False`) | `maple.invalid` is a non-resolving sentinel; `hermes doctor` skips raw HTTP probes by design. |
 | **Foreign `model.base_url` or `provider: custom` to `enclave.trymaple.ai`** | Unset `model.base_url` / a provider base URL; keep the default `maple.invalid` sentinel so validation cannot probe a foreign origin with your key. | Manually pointing `provider: custom` at `https://enclave.trymaple.ai/v1` bypasses this plugin | Always select `provider: maple` so traffic goes through attested in-process encryption. |

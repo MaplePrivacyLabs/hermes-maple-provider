@@ -47,10 +47,10 @@ def test_lazy_create_client_creates_zero_sdk_instances(profile, sdk, monkeypatch
     assert blank_client.api_key == ""
     assert sdk.factory_calls == []
 
-    # Also verify via sys.modules["maple_sdk"] injection with set_sdk_factory(None).
+    # Also verify via sys.modules["maple_provider_native"] injection with set_sdk_factory(None).
     sessions.set_sdk_factory(None)
     FakeMapleSDK.reset()
-    monkeypatch.setitem(sys.modules, "maple_sdk", FakeMapleSDK)
+    monkeypatch.setitem(sys.modules, "maple_provider_native", FakeMapleSDK)
     lazy_via_sysmod = profile.create_client(api_key=KEY)
     assert isinstance(lazy_via_sysmod, MapleOpenAI)
     assert FakeMapleSDK.MapleClient.instances == []

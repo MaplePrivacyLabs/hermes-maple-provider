@@ -1,7 +1,7 @@
 manifest_version: 2
 kind: model-provider
 name: maple-provider
-version: "0.1.0"
+version: "0.2.0"
 description: "Maple confidential inference for Hermes, attested and encrypted in process."
 author: MaplePrivacyLabs
 homepage: https://github.com/MaplePrivacyLabs/hermes-maple-provider

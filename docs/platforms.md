@@ -4,11 +4,11 @@
 
 - **Minimum Hermes version:** `requires_hermes: ">=1.0.6"` (validated against Hermes `1.0.6` and current `main`).
 - **Isolation mode:** `plugins.isolation: in_process` only. `MapleProfile` overrides `create_client()` to supply the attested in-process client, so `isolation.host_ready` is `false` and `plugins.isolation: host` refuses to load the provider (matching built-in/official native-SDK provider plugins).
-- **Python runtime:** `requires-python = ">=3.11"`. `maple-sdk` ships `cp311-abi3` wheels compatible with **Python 3.11, 3.12, 3.13, and 3.14**, with **zero runtime Python dependencies** (`openai` and `httpx` are supplied by Hermes).
+- **Python runtime:** `requires-python = ">=3.11"`. `maple-provider-native` ships `cp311-abi3` wheels compatible with **Python 3.11, 3.12, 3.13, and 3.14**, with **zero runtime Python dependencies** (`openai` and `httpx` are supplied by Hermes).
 
-## `maple-sdk` wheel matrix
+## `maple-provider-native` wheel matrix
 
-`maple-sdk` targets **seven wheels across five OS/architecture platforms**. Release intent: CI-built with Sigstore provenance + PyPI OIDC.
+`maple-provider-native` targets **seven wheels across five OS/architecture platforms**. Release intent: CI-built with Sigstore provenance + PyPI OIDC.
 
 **Current validation status:** macOS arm64 wheel is built locally and passes import + full 64-test sync/async stream suite on Python 3.11–3.14; Hermes 1.0.6 + current main `--install-deps` validate locally. Other targets are **build-only intended artifacts** until their CI runner attaches import/stream-smoke evidence:
 
@@ -26,11 +26,11 @@ Each release notes which target artifacts completed live import+stream smoke tes
 
 ## Supported Hermes surfaces
 
-All five surfaces use the **same four-step setup** (install plugin + accept `maple-sdk`, confirm paid plan + create key, paste key, pick model):
+All five surfaces use the **same four-step setup** (install plugin + accept `maple-provider-native`, confirm paid plan + create key, paste key, pick model):
 
 - **Hermes CLI (macOS, Linux, Windows):** Interactive `hermes plugins install maple-provider`, `hermes plugins config maple-provider`, `hermes model`.
 - **Hermes Desktop:** Install from the Plugins catalog, paste `MAPLE_HERMES_API_KEY` under **Plugins → Maple → Settings**, and pick a model under **Settings → Model**. Note that Desktop's `/api/providers/validate` endpoint hardcodes built-in keys and reports `reachable: false` for plugin keys; actual verification runs during model listing / first completion.
-- **SSH / headless terminals:** Use `hermes plugins install maple-provider --yes-deps` to accept `maple-sdk` non-interactively, then `hermes plugins config maple-provider` and `hermes model`.
+- **SSH / headless terminals:** Use `hermes plugins install maple-provider --yes-deps` to accept `maple-provider-native` non-interactively, then `hermes plugins config maple-provider` and `hermes model`.
 - **Docker / containers:** Because attestation and encryption run entirely in process, **no `--network=host`, loopback proxy, or published local ports are required**. Only standard outbound HTTPS (`443`) to `enclave.trymaple.ai` (and Sigstore release-evidence hosts) is needed.
 - **Hermes Cloud:** Identical four-step plugin flow (`--yes-deps` supported); no local daemon or companion desktop app is needed.
 

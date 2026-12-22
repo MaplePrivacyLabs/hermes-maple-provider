@@ -1,11 +1,11 @@
 # hermes-maple-provider — agent guide
 
-V1 model-provider plugin for Hermes `>=1.0.6`: `maple.invalid` sentinel + `HermesMapleTransport` over `maple_sdk` (attestation/encryption in process). No proxy, no ports, no Work card.
+V1 model-provider plugin for Hermes `>=1.0.6`: `maple.invalid` sentinel + `HermesMapleTransport` over `maple_provider_native` (attestation/encryption in process). No proxy, no ports, no Work card.
 
 ## Environment
 - Hermes 1.0.6 venv (Python 3.14.5): `/Users/admin/workspaces/hermes-plugin/state/hermes-research/venv` (`venv/bin/pytest`, `venv/bin/hermes`, `venv/bin/ruff`).
 - Source refs: `/Users/admin/workspaces/hermes-plugin/state/hermes-research/hermes-agent` @ `b32b851`; spec `/Users/admin/workspaces/hermes-plugin/code-docs/research/hermes-maple-plugin/`.
-- Frozen contract: `CONTRACT.md`; fake SDK: `tests/fakes/fake_maple_sdk.py`.
+- Frozen contract: `CONTRACT.md`; fake SDK: `tests/fakes/fake_maple_provider_native.py`.
 - Plan: `/Users/admin/workspaces/hermes-plugin/state/hermes-research/hermes-maple-plugin-plan.md`.
 
 ## Rules

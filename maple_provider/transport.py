@@ -1,4 +1,4 @@
-"""Sync and async HTTPX transports bridging Hermes's `maple.invalid` sentinel to `maple_sdk`."""
+"""Sync and async HTTPX transports bridging Hermes's `maple.invalid` sentinel to `maple_provider_native`."""
 
 from __future__ import annotations
 
@@ -491,7 +491,7 @@ class _MapleAsyncByteStream(httpx.AsyncByteStream):
 
 
 class HermesMapleTransport(httpx.BaseTransport):
-    """Synchronous HTTPX transport forwarding `maple.invalid` requests to `maple_sdk`."""
+    """Synchronous HTTPX transport forwarding `maple.invalid` requests to `maple_provider_native`."""
 
     def __init__(
         self,
@@ -592,7 +592,7 @@ class HermesMapleTransport(httpx.BaseTransport):
 
 
 class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
-    """Asynchronous HTTPX transport forwarding `maple.invalid` requests to `maple_sdk`."""
+    """Asynchronous HTTPX transport forwarding `maple.invalid` requests to `maple_provider_native`."""
 
     def __init__(
         self,

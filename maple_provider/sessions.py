@@ -83,22 +83,22 @@ def get_session_key() -> tuple[str, str, str]:
     return (backend_url, pcr0_env, str(data_dir))
 
 
-def _load_maple_sdk_module() -> Any:
-    """Load `maple_sdk` lazily, honoring any `sys.modules['maple_sdk']` injection."""
-    injected = sys.modules.get("maple_sdk")
+def _load_native_module() -> Any:
+    """Load `maple_provider_native` lazily, honoring any `sys.modules['maple_provider_native']` injection."""
+    injected = sys.modules.get("maple_provider_native")
     if injected is not None:
         return injected
     try:
-        import maple_sdk  # type: ignore[import-not-found]
+        import maple_provider_native  # type: ignore[import-not-found]
     except ImportError as exc:
         raise _config_error(
-            "The `maple-sdk` package is not installed. Re-enable `maple-provider` and accept its Python dependency."
+            "The `maple-provider-native` package is not installed. Re-enable `maple-provider` and accept its Python dependency."
         ) from exc
-    return maple_sdk
+    return maple_provider_native
 
 
 def set_sdk_factory(factory: Callable[..., Any] | None) -> None:
-    """Override `MapleClient` creation for tests; pass `None` to restore `import maple_sdk`."""
+    """Override `MapleClient` creation for tests; pass `None` to restore `import maple_provider_native`."""
     global _SDK_FACTORY
     with _LOCK:
         _SDK_FACTORY = factory
@@ -121,7 +121,7 @@ def get_client() -> Any:
             return existing
         factory = _SDK_FACTORY
         if factory is None:
-            sdk = _load_maple_sdk_module()
+            sdk = _load_native_module()
             factory = sdk.MapleClient
         client = factory(
             base_url=backend_url,
@@ -140,7 +140,7 @@ def make_cancel_token(sdk_client: Any = None) -> Any:
         if callable(token_cls):
             return token_cls()
 
-    injected = sys.modules.get("maple_sdk")
+    injected = sys.modules.get("maple_provider_native")
     if injected is not None:
         token_cls = getattr(injected, "CancelToken", None)
         if callable(token_cls):
@@ -150,7 +150,7 @@ def make_cancel_token(sdk_client: Any = None) -> Any:
         has_custom_factory = _SDK_FACTORY is not None
 
     if not has_custom_factory:
-        sdk = _load_maple_sdk_module()
+        sdk = _load_native_module()
         token_cls = getattr(sdk, "CancelToken", None)
         if callable(token_cls):
             return token_cls()

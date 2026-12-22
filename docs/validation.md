@@ -8,7 +8,7 @@
 | `ruff check .` | clean |
 | `scan_plugin` | safe (no findings/high; only test hardcoded loopback low in earlier run) |
 | `hermes plugins validate --install-deps` Hermes 1.0.6 (`b32b851`) + current main (`b1645bc`) | `ok=True`, warnings `[]`, `in_process`, `host_ready=False` using local wheel via `UV_FIND_LINKS` |
-| `maple-sdk` loopback suite | **64 passed** on CPython 3.11, 3.12, 3.13, 3.14 (macOS arm64 wheel) |
+| `maple-provider-native` loopback suite | **64 passed** on CPython 3.11, 3.12, 3.13, 3.14 (macOS arm64 wheel) |
 | Real wheel → plugin encrypted loopback (sync+async SSE) | passed; 1 session / 3 requests |
 | Plugin repo scanner | safe; zero findings |
 
@@ -38,7 +38,7 @@ Temp `HERMES_HOME=/tmp/hermes-e2e`: local install via `file://`, `--yes-deps --e
 ## Hermes Desktop 1.0.8 e2e (macOS arm64)
 
 Official DMG: `HermesBundled-1.0.8-mac-arm64.dmg` (sha256 `beb2f38f2616f749cbc00a46a056ca207146a9aa48607175fa5cd6be5ca22f8d`), installed `/Applications/Hermes Agent.app` (`CFBundleShortVersionString 1.0.8`).
-Installed plugin into `~/.hermes`, configured model + Prod key, ran bundled `hermes pm repair` with `UV_FIND_LINKS=<wheel>` (required while `maple-sdk` is not yet on PyPI), restarted app.
+Installed plugin into `~/.hermes`, configured model + Prod key, ran bundled `hermes pm repair` with `UV_FIND_LINKS=<wheel>` (required while `maple-provider-native` is not yet on PyPI), restarted app.
 - Model chip: `Model · maple: deepseek-v4-1-flash-1214`
 - Gateway log: `Model context warmed: deepseek-v4-1-flash-1214 -> 1048576 tokens`
 - Desktop chat UI response: **`desktop-maple-ok`** (gateway `response ready … 16 chars`)

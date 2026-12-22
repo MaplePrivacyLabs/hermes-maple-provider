@@ -1,49 +1,68 @@
-# Frozen contract — v0.1.0 (Phase 0)
+# Frozen contract — v0.2.0
 
 Lane A implements Part 1. Lane B exposes Part 2. Lane C tests against both.
 
-## Part 1 — `maple_sdk` (PyPI `maple-sdk==0.1.0`, `abi3-py311`, zero runtime deps)
+## Part 1 — `maple_provider_native` (PyPI `maple-provider-native==0.2.0`, `abi3-py311`, zero runtime deps)
 
 ```python
-MapleErrorKind = Literal["Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"]
+MapleErrorKind = Literal[
+    "Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"
+]
+
 
 class MapleError(Exception):
     kind: MapleErrorKind
     message: str
 
+
 class CancelToken:
-    def cancel(self) -> None: ...          # thread-safe, idempotent
+    def cancel(self) -> None: ...  # thread-safe, idempotent
     @property
     def is_cancelled(self) -> bool: ...
 
+
 class MapleResponse:
     status: int
-    headers: list[tuple[str, str]]          # repeats preserved
+    headers: list[tuple[str, str]]  # repeats preserved
+
     def iter_chunks(self) -> Iterator[bytes]: ...
     def cancel(self) -> None: ...
     def close(self) -> None: ...
 
+
 class MapleClient:
-    def __init__(self, base_url="https://enclave.trymaple.ai",
-                 pcr0_env="production", *, cache_namespace_root=None,
-                 allow_insecure_loopback=False) -> None: ...
-    def request(self, method: str, path: str,
-                headers: Sequence[tuple[str, str]], body: bytes | None,
-                api_key: str, *, request_timeout_s: float = 300.0,
-                stream_idle_timeout_s: float = 360.0,
-                cancel_token: CancelToken | None = None) -> MapleResponse: ...
+    def __init__(
+        self,
+        base_url="https://enclave.trymaple.ai",
+        pcr0_env="production",
+        *,
+        cache_namespace_root=None,
+        allow_insecure_loopback=False,
+    ) -> None: ...
+    def request(
+        self,
+        method: str,
+        path: str,
+        headers: Sequence[tuple[str, str]],
+        body: bytes | None,
+        api_key: str,
+        *,
+        request_timeout_s: float = 300.0,
+        stream_idle_timeout_s: float = 360.0,
+        cancel_token: CancelToken | None = None,
+    ) -> MapleResponse: ...
 ```
 
 - Backend 4xx/5xx are `MapleResponse` (status/headers/body), never `MapleError`.
 - SDK framing/decryption/finality failures = `Protocol`; Nitro/PCR/release = `Attestation`; wrapper deadlines/reqwest timeout = `Timeout`; DNS/TCP = `Network`; CancelToken = `Cancelled`; bad URL/config/header = `Config`.
 - `http://` rejected unless `allow_insecure_loopback=True` AND exact loopback host (`127.0.0.1`/`localhost`/`::1`). Plugin always passes `False`.
 - Cancel: `request()` selects on token through attestation+Start; stream task selects on token per chunk. `response.cancel()` fires same token. Bounded channel capacity 8; `__next__` releases GIL via `allow_threads(blocking_recv)`; `Drop` only cancel+abort (never `block_on`).
-- Deadlines: request deadline to Start; SSE then stream-idle per chunk; non-SSE keeps request deadline across body. `maple-sdk` dep `default-features=false`; one process runtime; shared ReleaseVerifier per env (`new_with_release_verifier`).
-- `maple_sdk.httpx` lazy-imports httpx; generic adapter only; `import maple_sdk` must work with no third-party packages.
+- Deadlines: request deadline to Start; SSE then stream-idle per chunk; non-SSE keeps request deadline across body. Maple Rust `maple-sdk` git dep @ `6f14d258…` `default-features=false`; one process runtime; shared ReleaseVerifier per env (`new_with_release_verifier`).
+- No generic httpx adapter in the native wheel; plugin owns HTTPX. `import maple_provider_native` must work with no third-party packages.
 
 ## Part 2 — plugin injection surface
 
-- `maple_provider.sessions.set_sdk_factory(factory: Callable[..., MapleClient] | None) -> None`; `None` imports `maple_sdk`. `sys.modules["maple_sdk"]` injection also works.
+- `maple_provider.sessions.set_sdk_factory(factory: Callable[..., MapleClient] | None) -> None`; `None` imports `maple_provider_native`. `sys.modules["maple_provider_native"]` injection also works.
 - `maple_provider.sessions.reset_sessions() -> None`
 - `maple_provider.catalog.clear_caches() -> None`; `profile.invalidate_catalog_cache()` calls it; restores initial fallback capabilities.
 
