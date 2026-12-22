@@ -4,6 +4,7 @@ Self-test: `python tests/fakes/fake_maple_sdk.py`.
 Supports scripted responses: `MapleResponse`, `MapleError`/`Exception`, or
 `callable(FakeRequest) -> MapleResponse | Exception`.
 """
+
 from __future__ import annotations
 
 import json
@@ -14,7 +15,9 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-MapleErrorKind = Literal["Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"]
+MapleErrorKind = Literal[
+    "Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"
+]
 
 
 class MapleError(Exception):
@@ -100,7 +103,9 @@ class MapleResponse:
             for item in self._chunks:
                 if self._closed:
                     return
-                if self._cancelled or (self._cancel_token is not None and self._cancel_token.is_cancelled):
+                if self._cancelled or (
+                    self._cancel_token is not None and self._cancel_token.is_cancelled
+                ):
                     raise MapleError("Cancelled", "request cancelled")
                 if self._delay_s:
                     timer = threading.Timer(self._delay_s, lambda: None)
@@ -109,7 +114,10 @@ class MapleResponse:
                 if isinstance(item, BaseException):
                     raise item
                 yield bytes(item)
-            if not self._closed and (self._cancelled or (self._cancel_token is not None and self._cancel_token.is_cancelled)):
+            if not self._closed and (
+                self._cancelled
+                or (self._cancel_token is not None and self._cancel_token.is_cancelled)
+            ):
                 raise MapleError("Cancelled", "request cancelled")
         finally:
             self.iter_finished = True
@@ -121,7 +129,9 @@ def json_response(
     headers: Sequence[tuple[str, str]] = (),
 ) -> MapleResponse:
     body = json.dumps({} if payload is None else payload).encode()
-    return MapleResponse(status, [("content-type", "application/json"), *headers], [body])
+    return MapleResponse(
+        status, [("content-type", "application/json"), *headers], [body]
+    )
 
 
 def sse_response(
@@ -135,8 +145,12 @@ def sse_response(
             chunks.append(ev)
         else:
             raw = ev if isinstance(ev, bytes) else ev.encode()
-            chunks.append(raw if raw.startswith(b"data:") else b"data: " + raw + b"\n\n")
-    return MapleResponse(status, [("content-type", "text/event-stream"), *headers], chunks)
+            chunks.append(
+                raw if raw.startswith(b"data:") else b"data: " + raw + b"\n\n"
+            )
+    return MapleResponse(
+        status, [("content-type", "text/event-stream"), *headers], chunks
+    )
 
 
 class MapleClient:
@@ -156,18 +170,31 @@ class MapleClient:
         parsed = urlparse(base_url)
         if parsed.scheme != "https":
             host = (parsed.hostname or "").lower()
-            if not (allow_insecure_loopback and parsed.scheme == "http" and host in {"127.0.0.1", "localhost", "::1"}):
-                raise MapleError("Config", "base_url must be https:// (loopback requires allow_insecure_loopback=True)")
+            if not (
+                allow_insecure_loopback
+                and parsed.scheme == "http"
+                and host in {"127.0.0.1", "localhost", "::1"}
+            ):
+                raise MapleError(
+                    "Config",
+                    "base_url must be https:// (loopback requires allow_insecure_loopback=True)",
+                )
         if pcr0_env not in {"production", "development"}:
             raise MapleError("Config", f"invalid pcr0_env: {pcr0_env}")
         if cache_namespace_root is not None:
             if isinstance(cache_namespace_root, str):
                 try:
-                    raw = __import__("base64").b64decode(cache_namespace_root, validate=True)
+                    raw = __import__("base64").b64decode(
+                        cache_namespace_root, validate=True
+                    )
                 except Exception as exc:
-                    raise MapleError("Config", "cache_namespace_root must be 32-byte base64") from exc
+                    raise MapleError(
+                        "Config", "cache_namespace_root must be 32-byte base64"
+                    ) from exc
                 if len(raw) != 32:
-                    raise MapleError("Config", "cache_namespace_root must decode to 32 bytes")
+                    raise MapleError(
+                        "Config", "cache_namespace_root must decode to 32 bytes"
+                    )
             elif isinstance(cache_namespace_root, bytes):
                 if len(cache_namespace_root) != 32:
                     raise MapleError("Config", "cache_namespace_root must be 32 bytes")
@@ -181,13 +208,19 @@ class MapleClient:
             MapleClient.instances.append(self)
 
     def enqueue(self, item: Any) -> MapleClient:
+        if isinstance(item, (dict, list)):
+            item = json_response(200, item)
         self._script.append(item)
         return self
 
-    def enqueue_json(self, payload: Any, status: int = 200, headers: Sequence[tuple[str, str]] = ()) -> MapleClient:
+    def enqueue_json(
+        self, payload: Any, status: int = 200, headers: Sequence[tuple[str, str]] = ()
+    ) -> MapleClient:
         return self.enqueue(json_response(status, payload, headers))
 
-    def enqueue_sse(self, events: Iterable[str | bytes | BaseException], status: int = 200) -> MapleClient:
+    def enqueue_sse(
+        self, events: Iterable[str | bytes | BaseException], status: int = 200
+    ) -> MapleClient:
         return self.enqueue(sse_response(events, status))
 
     def enqueue_error(self, kind: MapleErrorKind, message: str = "") -> MapleClient:
@@ -218,10 +251,16 @@ class MapleClient:
                 raise MapleError("Config", "header CR/LF rejected")
             norm_headers.append((k, v))
         req = FakeRequest(
-            method=method.upper(), path=path, headers=tuple(norm_headers),
-            body=None if body is None else bytes(body), api_key=api_key,
-            request_timeout_s=request_timeout_s, stream_idle_timeout_s=stream_idle_timeout_s,
-            cancel_token=token, base_url=self.base_url, pcr0_env=self.pcr0_env,
+            method=method.upper(),
+            path=path,
+            headers=tuple(norm_headers),
+            body=None if body is None else bytes(body),
+            api_key=api_key,
+            request_timeout_s=request_timeout_s,
+            stream_idle_timeout_s=stream_idle_timeout_s,
+            cancel_token=token,
+            base_url=self.base_url,
+            pcr0_env=self.pcr0_env,
             cache_namespace_root=self.cache_namespace_root,
             allow_insecure_loopback=self.allow_insecure_loopback,
         )
@@ -236,7 +275,9 @@ class MapleClient:
         if isinstance(item, BaseException):
             raise item
         if not isinstance(item, MapleResponse):
-            raise TypeError(f"fake script item must be MapleResponse/Exception/callable, got {type(item)!r}")
+            raise TypeError(
+                f"fake script item must be MapleResponse/Exception/callable, got {type(item)!r}"
+            )
         item._cancel_token = token
         return item
 
@@ -259,8 +300,12 @@ def _self_test() -> None:
     client = MapleClient("https://example.test", "development")
     token = CancelToken()
     resp = client.enqueue_sse([b"one", b"two"]).request(
-        "POST", "/v1/chat/completions", [("content-type", "application/json")],
-        b"{}", "maple-test-key", cancel_token=token,
+        "POST",
+        "/v1/chat/completions",
+        [("content-type", "application/json")],
+        b"{}",
+        "maple-test-key",
+        cancel_token=token,
     )
     assert list(resp.iter_chunks()) == [b"data: one\n\n", b"data: two\n\n"]
     assert client.requests[0].path == "/v1/chat/completions"

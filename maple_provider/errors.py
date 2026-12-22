@@ -13,7 +13,9 @@ from typing import Any
 
 import httpx
 
-_VALID_MAPLE_KINDS = frozenset({"Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"})
+_VALID_MAPLE_KINDS = frozenset(
+    {"Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"}
+)
 
 _PLAN_GATE_CODES = frozenset(
     {
@@ -74,7 +76,9 @@ _PAYLOAD_TOO_LARGE_PHRASES = (
     "request_too_large",
 )
 
-_REASONING_CONFIG_CODES = frozenset({"invalid_reasoning_effort", "reasoning_configuration"})
+_REASONING_CONFIG_CODES = frozenset(
+    {"invalid_reasoning_effort", "reasoning_configuration"}
+)
 _REASONING_REJECTION_HINTS = (
     "unsupported",
     "invalid",
@@ -86,7 +90,9 @@ _REASONING_REJECTION_HINTS = (
     "unknown value",
 )
 
-_CAPACITY_CODES = frozenset({"overloaded", "at_capacity", "server_overloaded", "capacity_exceeded"})
+_CAPACITY_CODES = frozenset(
+    {"overloaded", "at_capacity", "server_overloaded", "capacity_exceeded"}
+)
 _CAPACITY_PHRASES = ("at capacity", "over capacity", "overloaded", "capacity")
 
 _MALFORMED_STREAM_PHRASES = (
@@ -158,7 +164,24 @@ def _extract_body_error_fields(body: Any) -> tuple[str, str]:
     return code, msg
 
 
-def _extract_status_code(error: BaseException | None, status_code: int | None) -> int | None:
+def _response_body(error: BaseException | None) -> Any:
+    if error is None:
+        return None
+    response = getattr(error, "response", None)
+    if response is not None:
+        try:
+            return response.json()
+        except Exception:
+            try:
+                return response.text
+            except Exception:
+                return None
+    return getattr(error, "body", None)
+
+
+def _extract_status_code(
+    error: BaseException | None, status_code: int | None
+) -> int | None:
     if isinstance(status_code, int):
         return status_code
     for exc in _iter_cause_chain(error):
@@ -192,6 +215,8 @@ def classify(
     """Classify any Maple transport, attestation, SDK, or backend HTTP error (fail-closed)."""
     del model  # unused, kept for ProviderProfile.classify_api_error hook contract
     exc_obj = error if isinstance(error, BaseException) else None
+    if body is None:
+        body = _response_body(exc_obj)
 
     body_code, body_msg = _extract_body_error_fields(body)
     code = (str(error_code or "").strip().lower()) or body_code
@@ -265,9 +290,17 @@ def classify(
             return _verdict("auth_permanent", retryable=False)
 
         if status == 403:
-            if code in _PLAN_GATE_CODES or any(p in raw_msg for p in _PLAN_GATE_PHRASES):
-                return _verdict("model_entitlement", retryable=False, error_context={"plan_gate": True})
-            if code in _QUOTA_BILLING_CODES or any(p in raw_msg for p in _QUOTA_BILLING_PHRASES):
+            if code in _PLAN_GATE_CODES or any(
+                p in raw_msg for p in _PLAN_GATE_PHRASES
+            ):
+                return _verdict(
+                    "model_entitlement",
+                    retryable=False,
+                    error_context={"plan_gate": True},
+                )
+            if code in _QUOTA_BILLING_CODES or any(
+                p in raw_msg for p in _QUOTA_BILLING_PHRASES
+            ):
                 return _verdict("billing", retryable=False)
             return _verdict("auth_permanent", retryable=False)
 
@@ -275,21 +308,35 @@ def classify(
             return _verdict("model_not_found", retryable=False)
 
         if status == 413:
-            if code in _CONTEXT_OVERFLOW_CODES or any(p in raw_msg for p in _CONTEXT_OVERFLOW_PHRASES):
-                return _verdict("context_overflow", retryable=False, should_compress=True)
+            if code in _CONTEXT_OVERFLOW_CODES or any(
+                p in raw_msg for p in _CONTEXT_OVERFLOW_PHRASES
+            ):
+                return _verdict(
+                    "context_overflow", retryable=False, should_compress=True
+                )
             return _verdict("payload_too_large", retryable=False, should_compress=True)
 
         if status in (400, 422):
-            if code in _CONTEXT_OVERFLOW_CODES or any(p in raw_msg for p in _CONTEXT_OVERFLOW_PHRASES):
-                return _verdict("context_overflow", retryable=False, should_compress=True)
-            if code in _PAYLOAD_TOO_LARGE_CODES or any(p in raw_msg for p in _PAYLOAD_TOO_LARGE_PHRASES):
-                return _verdict("payload_too_large", retryable=False, should_compress=True)
+            if code in _CONTEXT_OVERFLOW_CODES or any(
+                p in raw_msg for p in _CONTEXT_OVERFLOW_PHRASES
+            ):
+                return _verdict(
+                    "context_overflow", retryable=False, should_compress=True
+                )
+            if code in _PAYLOAD_TOO_LARGE_CODES or any(
+                p in raw_msg for p in _PAYLOAD_TOO_LARGE_PHRASES
+            ):
+                return _verdict(
+                    "payload_too_large", retryable=False, should_compress=True
+                )
             if _is_reasoning_400(code, raw_msg):
                 return _verdict("reasoning_configuration", retryable=False)
             return _verdict("format_error", retryable=False)
 
         if status == 408:
-            return _verdict("timeout", retryable=True, error_context={"transport": "timeout"})
+            return _verdict(
+                "timeout", retryable=True, error_context={"transport": "timeout"}
+            )
 
         if status == 429:
             if code in _CAPACITY_CODES or any(p in raw_msg for p in _CAPACITY_PHRASES):
@@ -304,7 +351,9 @@ def classify(
             return _verdict("overloaded", retryable=True, error_context=ctx)
 
         if status == 504:
-            return _verdict("timeout", retryable=True, error_context={"transport": "timeout"})
+            return _verdict(
+                "timeout", retryable=True, error_context={"transport": "timeout"}
+            )
 
         if 500 <= status < 600:
             return _verdict("server_error", retryable=True)
@@ -313,23 +362,36 @@ def classify(
             return _verdict("format_error", retryable=False)
 
     # 3. Status-less fallback (e.g., inline SSE error codes or generic transport exceptions).
-    if code in _CONTEXT_OVERFLOW_CODES or any(p in raw_msg for p in _CONTEXT_OVERFLOW_PHRASES):
+    if code in _CONTEXT_OVERFLOW_CODES or any(
+        p in raw_msg for p in _CONTEXT_OVERFLOW_PHRASES
+    ):
         return _verdict("context_overflow", retryable=False, should_compress=True)
-    if code in _PAYLOAD_TOO_LARGE_CODES or any(p in raw_msg for p in _PAYLOAD_TOO_LARGE_PHRASES):
+    if code in _PAYLOAD_TOO_LARGE_CODES or any(
+        p in raw_msg for p in _PAYLOAD_TOO_LARGE_PHRASES
+    ):
         return _verdict("payload_too_large", retryable=False, should_compress=True)
     if code in _PLAN_GATE_CODES:
-        return _verdict("model_entitlement", retryable=False, error_context={"plan_gate": True})
+        return _verdict(
+            "model_entitlement", retryable=False, error_context={"plan_gate": True}
+        )
     if code in _QUOTA_BILLING_CODES:
         return _verdict("billing", retryable=False)
 
     for exc in _iter_cause_chain(exc_obj):
         name = type(exc).__name__
         if isinstance(exc, (TimeoutError, httpx.TimeoutException)) or "Timeout" in name:
-            return _verdict("timeout", retryable=True, error_context={"transport": "timeout"})
+            return _verdict(
+                "timeout", retryable=True, error_context={"transport": "timeout"}
+            )
         if isinstance(exc, httpx.RemoteProtocolError):
             return _verdict("incomplete_response", retryable=False)
-        if isinstance(exc, (ConnectionError, httpx.NetworkError)) or name == "APIConnectionError":
-            return _verdict("timeout", retryable=True, error_context={"transport": "connection"})
+        if (
+            isinstance(exc, (ConnectionError, httpx.NetworkError))
+            or name == "APIConnectionError"
+        ):
+            return _verdict(
+                "timeout", retryable=True, error_context={"transport": "connection"}
+            )
 
     # 4. Fail-closed catch-all: never return None so built-in heuristics never override Maple policy.
     return _verdict("unknown", retryable=False)
