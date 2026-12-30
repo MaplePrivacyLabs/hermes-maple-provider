@@ -79,12 +79,13 @@ def test_python_declaration_and_pyproject_are_frozen(repo_root: Path):
 
     decl = read_python_declaration(repo_root)
     assert decl.external is False
-    assert decl.install_requirements == ("maple-provider-native>=0.2,<0.3",)
+    assert decl.install_requirements == ("maple-sdk>=0.1,<0.2",)
     assert decl.pyproject_installs is False
     assert decl.installs_packages is True
     assert decl.requires_python == ">=3.11"
 
     raw = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+    assert raw["project"]["version"] == "0.3.0"
     assert "build-system" not in raw
     assert "dependency-groups" not in raw
     assert "optional-dependencies" not in raw.get("project", {})
@@ -97,7 +98,7 @@ def test_plugin_yaml_frozen_fields(repo_root: Path):
     assert manifest["manifest_version"] == 2
     assert manifest["kind"] == "model-provider"
     assert manifest["name"] == "maple-provider"
-    assert manifest["version"] == "0.2.0"
+    assert manifest["version"] == "0.3.0"
     assert manifest["author"] == "MaplePrivacyLabs"
     assert manifest["license"] == "MIT"
     assert manifest["requires_hermes"] == ">=1.0.6"

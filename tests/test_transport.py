@@ -697,3 +697,398 @@ def test_sse_done_waits_for_sdk_finality_rt2(sdk):
     with pytest.raises(MapleProtocolError) as exc:
         list(r2.iter_bytes())
     assert exc.value.maple_kind == "Protocol" and exc.value.post_delta is True
+
+
+def test_transport_preserves_utf8_response_headers(sdk):
+    sdk.enqueue(
+        MapleResponse(
+            status=200,
+            headers=[("content-type", "application/json"), ("x-note", "café")],
+            chunks=[b"{}"],
+        )
+    )
+    with httpx.Client(transport=HermesMapleTransport()) as client:
+        response = client.get(
+            f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+        )
+    assert response.status_code == 200
+    assert response.headers["x-note"] == "café"
+
+
+def test_sync_pre_header_keyboard_interrupt_unregisters_request(sdk):
+    sdk.enqueue(KeyboardInterrupt())
+    transport = HermesMapleTransport()
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+    with pytest.raises(KeyboardInterrupt):
+        transport.handle_request(request)
+    assert transport._tracker._active == {}
+
+
+def test_async_pre_header_cancelled_error_unregisters_request(sdk):
+    sdk.enqueue(asyncio.CancelledError())
+    transport = AsyncHermesMapleTransport()
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+
+    async def _run() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await transport.handle_async_request(request)
+
+    asyncio.run(_run())
+    assert transport._tracker._active == {}
+
+
+def test_async_task_cancel_preheader_cancels_token_unregisters_and_closes_late_response(
+    sdk,
+):
+    entered = threading.Event()
+    release_late = threading.Event()
+    worker_returned = threading.Event()
+    captured_token: list[object] = []
+    late_resp = listing()
+
+    def _blocking_late_response(req):
+        captured_token.append(req.cancel_token)
+        entered.set()
+        assert req.cancel_token.wait(timeout=5.0), "cancel token was never signalled"
+        assert release_late.wait(timeout=5.0), "late-response gate was never released"
+        worker_returned.set()
+        return late_resp
+
+    sdk.enqueue(_blocking_late_response)
+    transport = AsyncHermesMapleTransport()
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+
+    async def _run() -> None:
+        task = asyncio.create_task(transport.handle_async_request(request))
+        assert await asyncio.to_thread(entered.wait, 2.0)
+
+        t0 = time.monotonic()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        elapsed = time.monotonic() - t0
+        assert elapsed < 1.0, f"task cancellation stalled ({elapsed:.2f}s)"
+
+        assert captured_token and captured_token[0].is_cancelled is True
+        assert transport._tracker._active == {}
+
+        # Release the worker so it returns late_resp after task cancellation;
+        # the done callback must cancel and close late_resp instead of leaking it.
+        release_late.set()
+        assert await asyncio.to_thread(worker_returned.wait, 2.0)
+        deadline = time.monotonic() + 2.0
+        while late_resp.closed_count == 0 and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+
+    asyncio.run(_run())
+    assert late_resp._cancelled is True
+    assert late_resp.closed_count >= 1
+    assert transport._tracker._active == {}
+
+
+def test_async_preheader_normal_maple_error_maps_and_unregisters(sdk):
+    sdk.enqueue_error("Attestation", "async enclave attestation failed")
+    transport = AsyncHermesMapleTransport()
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+
+    async def _run() -> MapleAttestationError:
+        with pytest.raises(MapleAttestationError) as exc_info:
+            await transport.handle_async_request(request)
+        return exc_info.value
+
+    err = asyncio.run(_run())
+    assert err.maple_kind == "Attestation"
+    assert err.post_delta is False
+    assert transport._tracker._active == {}
+
+
+@pytest.mark.parametrize(
+    "done_parts",
+    [
+        [b"data: [DO", b"NE]\n\n"],
+        [b"data:[D", b"ONE]\n\n"],
+        [b"da", b"ta: ", b"[D", b"ONE]", b"\n\n"],
+    ],
+)
+def test_sse_split_done_with_protocol_error_raises_sync_and_async(
+    sdk, done_parts: list[bytes]
+):
+    delta = sse_chat_chunk("hi", role="assistant")
+    chunks = [delta, *done_parts, MapleError("Protocol", "missing finality")]
+
+    # Sync raw transport
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sync_resp = HermesMapleTransport().handle_request(
+        httpx.Request(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            content=b"{}",
+        )
+    )
+    sync_seen: list[bytes] = []
+    with pytest.raises(MapleProtocolError) as sync_exc:
+        for part in sync_resp.iter_bytes():
+            sync_seen.append(part)
+    assert sync_exc.value.maple_kind == "Protocol"
+    assert sync_exc.value.post_delta is True
+    assert b"[DONE]" not in b"".join(sync_seen)
+
+    # Sync OpenAI stream consumer must also fail rather than treating [DONE] as success.
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sync_client = MapleOpenAI(api_key=KEY, base_url=BASE_URL)
+    with pytest.raises(MapleProtocolError) as sync_oa_exc:
+        with sync_client.chat.completions.create(
+            model=DEFAULT_MODEL,
+            messages=[{"role": "user", "content": "hi"}],
+            stream=True,
+        ) as stream:
+            list(stream)
+    assert sync_oa_exc.value.maple_kind == "Protocol"
+    assert sync_oa_exc.value.post_delta is True
+
+    # Async raw transport + Async OpenAI stream consumer
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+
+    async def _run_async() -> None:
+        async_resp = await AsyncHermesMapleTransport().handle_async_request(
+            httpx.Request(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                content=b"{}",
+            )
+        )
+        async_seen: list[bytes] = []
+        with pytest.raises(MapleProtocolError) as async_exc:
+            async for part in async_resp.aiter_bytes():
+                async_seen.append(part)
+        assert async_exc.value.maple_kind == "Protocol"
+        assert async_exc.value.post_delta is True
+        assert b"[DONE]" not in b"".join(async_seen)
+
+        async_client = MapleAsyncOpenAI(api_key=KEY, base_url=BASE_URL)
+        try:
+            with pytest.raises(MapleProtocolError) as async_oa_exc:
+                async_stream = await async_client.chat.completions.create(
+                    model=DEFAULT_MODEL,
+                    messages=[{"role": "user", "content": "hi"}],
+                    stream=True,
+                )
+                async with async_stream:
+                    async for _chunk in async_stream:
+                        pass
+            assert async_oa_exc.value.maple_kind == "Protocol"
+            assert async_oa_exc.value.post_delta is True
+        finally:
+            await async_client.close()
+
+    asyncio.run(_run_async())
+
+
+def test_sse_done_followed_by_comment_and_extra_chunk_raises_on_protocol_error_sync_and_async(
+    sdk,
+):
+    delta = sse_chat_chunk("hi", role="assistant")
+    chunks = [
+        delta,
+        b"data: [DONE]\n\n",
+        b": keepalive comment\n\n",
+        b": extra trailing chunk\n\n",
+        MapleError("Protocol", "missing finality after comment"),
+    ]
+
+    # Sync raw transport + OpenAI consumer
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sync_resp = HermesMapleTransport().handle_request(
+        httpx.Request(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            content=b"{}",
+        )
+    )
+    sync_seen: list[bytes] = []
+    with pytest.raises(MapleProtocolError) as sync_exc:
+        for part in sync_resp.iter_bytes():
+            sync_seen.append(part)
+    assert sync_exc.value.maple_kind == "Protocol"
+    assert sync_exc.value.post_delta is True
+    assert b"[DONE]" not in b"".join(sync_seen)
+
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sync_client = MapleOpenAI(api_key=KEY, base_url=BASE_URL)
+    with pytest.raises(MapleProtocolError) as sync_oa_exc:
+        with sync_client.chat.completions.create(
+            model=DEFAULT_MODEL,
+            messages=[{"role": "user", "content": "hi"}],
+            stream=True,
+        ) as stream:
+            list(stream)
+    assert sync_oa_exc.value.maple_kind == "Protocol"
+    assert sync_oa_exc.value.post_delta is True
+
+    # Async raw transport + Async OpenAI consumer
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+
+    async def _run_async() -> None:
+        async_resp = await AsyncHermesMapleTransport().handle_async_request(
+            httpx.Request(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                content=b"{}",
+            )
+        )
+        async_seen: list[bytes] = []
+        with pytest.raises(MapleProtocolError) as async_exc:
+            async for part in async_resp.aiter_bytes():
+                async_seen.append(part)
+        assert async_exc.value.maple_kind == "Protocol"
+        assert async_exc.value.post_delta is True
+        assert b"[DONE]" not in b"".join(async_seen)
+
+        async_client = MapleAsyncOpenAI(api_key=KEY, base_url=BASE_URL)
+        try:
+            with pytest.raises(MapleProtocolError) as async_oa_exc:
+                async_stream = await async_client.chat.completions.create(
+                    model=DEFAULT_MODEL,
+                    messages=[{"role": "user", "content": "hi"}],
+                    stream=True,
+                )
+                async with async_stream:
+                    async for _chunk in async_stream:
+                        pass
+            assert async_oa_exc.value.maple_kind == "Protocol"
+            assert async_oa_exc.value.post_delta is True
+        finally:
+            await async_client.close()
+
+    asyncio.run(_run_async())
+
+
+def test_sse_split_done_normal_eof_emits_done_and_preserves_content_sync_and_async(sdk):
+    delta = sse_chat_chunk("ok [DONE] text", role="assistant", finish_reason="stop")
+    chunks = [delta, b"data: [DO", b"NE]\n\n", b": trailing\n\n"]
+    expected_bytes = b"".join(chunks)
+
+    # Sync raw transport
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sync_resp = HermesMapleTransport().handle_request(
+        httpx.Request(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            content=b"{}",
+        )
+    )
+    sync_body = b"".join(sync_resp.iter_bytes())
+    assert sync_body == expected_bytes
+    assert b"data: [DONE]\n\n" in sync_body
+
+    # Sync OpenAI stream consumer
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sync_client = MapleOpenAI(api_key=KEY, base_url=BASE_URL)
+    with sync_client.chat.completions.create(
+        model=DEFAULT_MODEL,
+        messages=[{"role": "user", "content": "hi"}],
+        stream=True,
+    ) as stream:
+        sync_text = "".join(
+            c.choices[0].delta.content
+            for c in stream
+            if c.choices and c.choices[0].delta.content
+        )
+    assert sync_text == "ok [DONE] text"
+
+    # Async raw transport + Async OpenAI stream consumer
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+    sdk.enqueue(
+        MapleResponse(200, [("content-type", "text/event-stream")], chunks)
+    )
+
+    async def _run_async() -> tuple[bytes, str]:
+        async_resp = await AsyncHermesMapleTransport().handle_async_request(
+            httpx.Request(
+                "POST",
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {KEY}"},
+                content=b"{}",
+            )
+        )
+        body = b"".join([part async for part in async_resp.aiter_bytes()])
+
+        async_client = MapleAsyncOpenAI(api_key=KEY, base_url=BASE_URL)
+        try:
+            async_stream = await async_client.chat.completions.create(
+                model=DEFAULT_MODEL,
+                messages=[{"role": "user", "content": "hi"}],
+                stream=True,
+            )
+            async with async_stream:
+                parts = [
+                    c.choices[0].delta.content
+                    async for c in async_stream
+                    if c.choices and c.choices[0].delta.content
+                ]
+            return body, "".join(parts)
+        finally:
+            await async_client.close()
+
+    async_body, async_text = asyncio.run(_run_async())
+    assert async_body == expected_bytes
+    assert b"data: [DONE]\n\n" in async_body
+    assert async_text == "ok [DONE] text"
+
+
+def test_sse_literal_done_inside_delta_still_streams_incrementally(sdk):
+    gate = threading.Event()
+    chunk1 = sse_chat_chunk("mentions [DONE] mid-stream", role="assistant")
+    chunk2 = sse_chat_chunk(" and continues", finish_reason="stop")
+    done = b"data: [DONE]\n\n"
+    sdk.enqueue(GatedMapleResponse([chunk1, chunk2, done], gate=gate))
+
+    with httpx.Client(transport=HermesMapleTransport()) as client:
+        with client.stream(
+            "POST",
+            f"{BASE_URL}/chat/completions",
+            headers={"Authorization": f"Bearer {KEY}"},
+            json={"model": DEFAULT_MODEL, "stream": True, "messages": []},
+        ) as resp:
+            it = resp.iter_bytes()
+            assert next(it) == chunk1
+            assert not gate.is_set()
+            gate.set()
+            assert list(it) == [chunk2, done]

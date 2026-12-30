@@ -1,4 +1,4 @@
-"""In-memory `maple_provider_native` contract fake (Phase 0).
+"""In-memory `maple_sdk` contract fake (Phase 0).
 
 Self-test: `python tests/fakes/fake_maple_sdk.py`.
 Supports scripted responses: `MapleResponse`, `MapleError`/`Exception`, or
@@ -154,7 +154,7 @@ def sse_response(
 
 
 class MapleClient:
-    """Thread-safe scripted fake of the frozen v0.2.0 client."""
+    """Thread-safe scripted fake of the frozen `maple_sdk` client."""
 
     instances: list[MapleClient] = []
     lock = threading.Lock()

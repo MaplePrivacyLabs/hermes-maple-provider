@@ -1,3 +1,4 @@
+# Copied from MaplePrivacyLabs/Maple sdk/python/tests/conftest.py (MIT)
 """Loopback peer for the Rust SDK's V3 handshake and Transport V2 records."""
 
 import hashlib

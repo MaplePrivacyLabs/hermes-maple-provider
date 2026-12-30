@@ -1,61 +1,76 @@
-# Review runbook — v0.2.0 (local-only, no PyPI yet)
+# Release & validation runbook — v0.3.0
 
-Self-contained Hermes provider: plugin + PyO3 wrapper (`native/`) + 7-target release workflow all in this repo. **No Maple repo changes required.** Maple draft #1982 is **closed/superseded** (reference only for the earlier `sdk/python`-in-Maple prototype).
+Pure-Python Hermes model-provider plugin (`0.3.0`) depending on `maple-sdk>=0.1,<0.2` from PyPI. This repository contains **no embedded Rust crate, no maturin build, no `cargo-deny`, and no PyPI publish workflow**.
+
+Upstream `MaplePrivacyLabs/Maple` (`sdk/python`, merged in PR #2061) owns the Rust/PyO3 `maple-sdk` package, its 7-wheel build/test matrix, and PyPI Trusted Publishing via `.github/workflows/sdk-publish-pypi.yml` and the `sdk-pypi` GitHub environment.
+
+> **Current status:** `maple-sdk 0.1.0` is published on [PyPI](https://pypi.org/project/maple-sdk/) with all 7 prebuilt `cp311-abi3` wheels (`macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported). Standard local installs, `hermes plugins validate --install-deps`, and GitHub CI resolve `maple-sdk>=0.1,<0.2` directly from PyPI without `UV_FIND_LINKS`. `catalog/maple-provider.yaml` remains pinned to the released `v0.2.0` tag until `v0.3.0` is tagged.
 
 ## What to review (priority order)
 
-1. `native/src/lib.rs` + `native/Cargo.toml`/`Cargo.lock`: PyO3 binding API, wrapper deadlines/cancel/finality, `maple-sdk` pinned git rev `6f14d258…` (`crates.io 5.1.0` predates `/v3/session`).
-2. `maple_provider/{sessions,transport,client,catalog,errors,profile,setup_flow}.py`: sentinel allowlist/rewrite, owner-scoped cancel, session keying, catalog/reasoning, fail-closed classifier, setup flow.
-3. `tests/` (132 = 131 fake/seam + 1 real-wheel) and `native/tests/` (64 encrypted COSE loopback).
-4. `.github/workflows/{ci,native-publish-pypi}.yml` — validate → 7 wheels (3.11+3.14 tests) → attest → `pypi-native` OIDC.
-5. Copy/docs: `README.md`, `docs/{setup,privacy,platforms,validation}.md`, `catalog/maple-provider.yaml`.
+1. `pyproject.toml`, `plugin.yaml`, `CONTRACT.md`: version `0.3.0`, dependency `maple-sdk>=0.1,<0.2`, `[project]`-only manifest rules.
+2. `maple_provider/{sessions,transport,client,catalog,errors,profile,setup_flow}.py`: lazy `import maple_sdk` / `sys.modules["maple_sdk"]` loading, sentinel allowlist/rewrite, owner-scoped cancel, session keying, catalog/reasoning, fail-closed classifier, setup flow.
+3. `tests/`: 143 tests (142 fake/seam + 1 live wheel loopback via `tests/fixtures/maple_sdk_loopback.py`, copied from `MaplePrivacyLabs/Maple` `sdk/python/tests/conftest.py`).
+4. `.github/workflows/ci.yml`: `plugin-tests` and `live-wheel` across Hermes `v1.0.6` and `main`, pulling `maple-sdk>=0.1,<0.2` from PyPI (no `UV_FIND_LINKS`).
+5. Docs & catalog: `README.md`, `SECURITY.md`, `AGENTS.md`, `docs/{setup,privacy,platforms,validation}.md`, `catalog/maple-provider.yaml`.
 
-## Run locally (fresh clone, ~2 min after caches)
+## Local validation
 
-Prereqs: `git`, `uv`, Python 3.14 (uv can download it), Rust 1.94.1 if building native (`rustup` or Nix). No global venv paths assumed.
+Prereqs: `git`, `uv`, Python 3.14 (`uv` can download it). No Rust toolchain is required in this repository.
 
 ```sh
 # 0. One-time: Hermes 1.0.6 env (Python 3.14)
 git clone --depth 1 --branch v1.0.6 https://github.com/NousResearch/hermes-agent.git /tmp/hermes-1.0.6
 uv venv /tmp/hermes-venv --python 3.14
 UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-1.0.6 --python /tmp/hermes-venv/bin/python
-uv pip install --python /tmp/hermes-venv/bin/python pytest==9.2.0 pytest-asyncio ruff
+uv pip install --python /tmp/hermes-venv/bin/python -r requirements-dev.txt
+uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'cryptography>=47,<52'
 
-# 1. Plugin fake/seam tests (131 pass; live real-wheel test skips until step 2 installs wheel)
+# 1. Install maple-sdk from PyPI (primary path; no UV_FIND_LINKS)
+uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'maple-sdk>=0.1,<0.2'
+
+# 2. Run plugin tests, linter, fake SDK self-test, and mandatory real-wheel loopback
 /tmp/hermes-venv/bin/python -m pytest -q tests
 /tmp/hermes-venv/bin/ruff check .
+/tmp/hermes-venv/bin/python tests/fakes/fake_maple_sdk.py
+MAPLE_REQUIRE_LIVE_WHEEL=1 /tmp/hermes-venv/bin/python -m pytest -q -rs tests/test_live_wheel_loopback.py
 
-# 2. Build native wheel + 64 encrypted loopback tests
-uv venv /tmp/maple-test-venv --python 3.14
-(cd native && CARGO_TARGET_DIR=/tmp/maple-native-target \
-  uvx --from maturin==1.17.0 maturin build --release --locked \
-  -i /tmp/maple-test-venv/bin/python --out /tmp/maple-native-dist)
-uv pip install --python /tmp/maple-test-venv/bin/python --no-deps /tmp/maple-native-dist/*.whl
-uv pip install --python /tmp/maple-test-venv/bin/python pytest==9.2.0 'cryptography>=47'
-(cd native && /tmp/maple-test-venv/bin/python -m pytest -q)          # 64 passed
-uv pip install --python /tmp/hermes-venv/bin/python --no-deps /tmp/maple-native-dist/*.whl
-/tmp/hermes-venv/bin/python -m pytest -q tests                      # 132 passed
+# 3. Hermes plugin validation from PyPI (no UV_FIND_LINKS)
+HERMES_HOME=$(mktemp -d) \
+  /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
+# expect ok=true, warnings=[], isolation.verdict=in_process, isolation.host_ready=false
 
-# 3. Hermes admission with LOCAL wheel (no PyPI)
-UV_FIND_LINKS=/tmp/maple-native-dist /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
-# expect ok=true, warnings=[], in_process, host_ready=false
-
-# 4. Optional: install into a real Hermes profile/Desktop while unpublished (macOS app path shown)
-APP="/Applications/Hermes Agent.app/Contents/Resources/agent-payload"
-HERMES_HOME="$HOME/.hermes" UV_FIND_LINKS=/tmp/maple-native-dist \
-  "$APP/bin/hermes" plugins install "file://$PWD" --force --yes-deps --enable
-# configure model.provider=maple, model.default=deepseek-v4-1-flash-1214, MAPLE_HERMES_API_KEY; restart/reload
+# 4. Optional isolated fresh-profile CLI smoke from PyPI (never mutates ~/.hermes)
+SMOKE_HOME=$(mktemp -d)
+HERMES_HOME="$SMOKE_HOME" /tmp/hermes-venv/bin/hermes plugins install "file://$PWD" --yes-deps --enable
+# After catalog listing, also verify bare-name install and Desktop catalog discovery in a separate clean profile.
 ```
 
-## Verified evidence (2026-12-22)
+For Desktop verification use a separate clean `HERMES_HOME`/profile and the bundled Desktop `hermes` launcher; do not point smoke commands at your real `~/.hermes` profile. Catalog/bare-name install requires the Nous catalog listing; direct Git/file install works before then.
 
-- Local: 132 plugin tests; 64 native × Python 3.11/3.12/3.13/3.14; real-wheel sync+async loopback (1 session/3 requests); validate 1.0.6+main green.
-- Live Dev+Prod: 10 models, 3 turns, forced tool, vision `Red`, reasoning low `42`, cancel, bad PCR Attestation, bad key 401.
-- CLI 1.0.6: `hermes-maple-ok`.
-- **Desktop 1.0.8** `/Applications/Hermes Agent.app` with bundled-hermes install + local wheel: UI reply **`native-desktop-ok`**; model chip `maple: deepseek-v4-1-flash-1214`.
-- GitHub dry-run `native-publish-pypi.yml`: validate + mac arm64/Linux glibc x64+arm64/musl x64+arm64/Windows x64 = **7 jobs green** (py3.11+3.14); Intel `macos-26-intel` slow-compile pending (build-only; 90m timeout).
+### Optional: local / offline SDK development
 
-## Still external after review
+Only when testing an unreleased local `maple-sdk` build offline (never redistribute local test wheels):
 
-- PyPI pending publisher `maple-provider-native` → `MaplePrivacyLabs/hermes-maple-provider`, workflow `native-publish-pypi.yml`, env `pypi-native` (`pypi-native` GitHub env already configured); dispatch dry_run=false; fresh Desktop/CLI from PyPI; flip repo INTERNAL → PUBLIC; Nous catalog PR asking Verified.
-- Live 403 plan / 503 billing with unentitled/revoked account (classifier covered by tests). SSH/Docker/Cloud host smoke.
+```sh
+mkdir -p /tmp/maple-sdk-local-wheel
+cp /path/to/maple_sdk-0.1.0-cp311-abi3-*.whl /tmp/maple-sdk-local-wheel/
+uv pip install --python /tmp/hermes-venv/bin/python --no-deps --force-reinstall /tmp/maple-sdk-local-wheel/maple_sdk-*.whl
+HERMES_HOME=$(mktemp -d) UV_FIND_LINKS=/tmp/maple-sdk-local-wheel \
+  /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
+```
+
+## Release & catalog steps (post-PyPI flow)
+
+`maple-sdk 0.1.0` is live on PyPI (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels). Remaining steps to release `v0.3.0`:
+
+1. **Verify plugin CI is green from PyPI:**
+   - Push the updated branch and confirm `.github/workflows/ci.yml` passes both `plugin-tests` and `live-wheel` on Hermes `v1.0.6` and `main` without `UV_FIND_LINKS`.
+2. **Smoke-test fresh CLI and Desktop install from PyPI:**
+   - Verify clean Hermes CLI and Hermes Desktop installation of `maple-provider` without `UV_FIND_LINKS`, configure `MAPLE_HERMES_API_KEY`, and confirm attested model listing and live chat.
+3. **Merge and tag `v0.3.0`:**
+   - Merge the `maple-sdk` migration PR to `main` and cut annotated tag `v0.3.0` on the merged release commit.
+4. **Update `catalog/maple-provider.yaml`:**
+   - Update `version: "0.3.0"`, `sha:`, and `image:` in `catalog/maple-provider.yaml` to the `v0.3.0` tag commit SHA (kept pinned to `v0.2.0` until `v0.3.0` is tagged).
+5. **Submit/update the Nous catalog PR:**
+   - Ensure the repository is public and open/update the `NousResearch/hermes-agent` `plugin-catalog/` PR pointing to the `v0.3.0` commit SHA and requesting `Verified` tier.

@@ -327,5 +327,5 @@ class MapleAsyncOpenAI(AsyncOpenAI):
 
 
 def build_sync_client(**client_kwargs: Any) -> MapleOpenAI:
-    """Lazily build a `MapleOpenAI` client without touching `maple_provider_native` or the network."""
+    """Lazily build a `MapleOpenAI` client without touching `maple_sdk` or the network."""
     return MapleOpenAI(**client_kwargs)

@@ -224,10 +224,10 @@ def test_invalid_backend_url_or_pcr0_env_rejected(monkeypatch, backend: str, pcr
 
 
 def test_reset_sessions_sys_modules_fallback_and_maple_api_key_ignored(monkeypatch):
-    # sys.modules["maple_provider_native"] injection works identically when set_sdk_factory(None).
+    # sys.modules["maple_sdk"] injection works identically when set_sdk_factory(None).
     sessions.set_sdk_factory(None)
     FakeMapleSDK.reset()
-    monkeypatch.setitem(sys.modules, "maple_provider_native", FakeMapleSDK)
+    monkeypatch.setitem(sys.modules, "maple_sdk", FakeMapleSDK)
 
     c1 = sessions.get_client()
     assert isinstance(c1, MapleClient)
