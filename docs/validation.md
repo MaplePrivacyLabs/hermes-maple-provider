@@ -23,7 +23,13 @@ Verified directly against PyPI `maple_sdk-0.1.0-cp311-abi3-macosx_11_0_arm64.whl
 ## Fresh Hermes CLI PyPI smoke (2026-12-30, clean temp `HERMES_HOME`, no `UV_FIND_LINKS`)
 
 - Installed `maple-provider 0.3.0` via `hermes plugins install "file://$PWD" --yes-deps --enable` into a clean temporary `HERMES_HOME` (without modifying `~/.hermes`). PM resolved `maple-sdk 0.1.0` directly from `https://pypi.org/simple` (`sha256:d69f1b285613297c68e9c4a0cd38486b872493b2cf1efaafd526e79b93e6042c`) and enabled `maple-provider`.
-- Executed a minimal live production enclave oneshot query (`hermes chat --oneshot -Q --ignore-rules --provider maple -m deepseek-v4-1-flash-1214 --max-turns 1 --run-budget 45 -q 'Reply with exactly: pypi-cli-ok'`) with `MAPLE_HERMES_API_KEY` passed only via process environment: exited 0 and returned `pypi-cli-ok`.
+- Executed a minimal live production enclave oneshot query (`hermes chat --oneshot -Q --ignore-rules --provider maple -m deepseek-v4-1-flash-1214 --max-turns 1 --run-budget 45 -q 'Reply with exactly: maple-cli-sdk-ok'`) against the merged main branch with `MAPLE_HERMES_API_KEY` passed only via process environment: returned `maple-cli-sdk-ok`; PM env had `maple-sdk 0.1.0`, `Requires-Dist: None`, no `direct_url.json` (PyPI install), `py.typed` present.
+
+## Hermes Desktop 1.0.8 live smoke from PyPI (2026-12-30)
+
+- Installed plugin `0.3.0` from merged `main` (`d84ebb3`) into the Desktop `~/.hermes` profile with bundled Hermes 1.0.8 (`hermes plugins install "file://$PWD" --force --yes-deps --enable`, **no `UV_FIND_LINKS`**); dependency `maple-sdk 0.1.0` resolved from PyPI into Desktop environment `879c59459c7c4decb984b532339aa3e0`.
+- Restarted the Hermes gateway and opened a new Desktop chat on **`maple: deepseek-v4-1-flash-1214`**. Prompt `Reply with exactly: maple-desktop-sdk-ok` returned **`maple-desktop-sdk-ok`** in the chat UI (assistant message persisted; `finish_reason=stop`).
+- Note: a previous probe string starting with `pypi-` was intentionally scrubbed to `***` by Hermes secret redaction (matches the PyPI token prefix), confirming redaction is active; the non-token-shaped probe above is the recorded smoke result.
 
 ## Prior v0.2.0 live enclave / CLI / Desktop baseline (2026-12-22)
 
@@ -34,7 +40,6 @@ The plugin runtime surface (`maple.invalid` sentinel, `HermesMapleTransport`, `M
 
 ## Remaining release & external checks
 
-- **GitHub CI (`ci.yml`):** Push updated PR branch and verify both `plugin-tests` and `live-wheel` pass green on Hermes `v1.0.6` and `main` against PyPI without `UV_FIND_LINKS`.
-- **Fresh Hermes Desktop smoke from PyPI:** Install `maple-provider` into a clean Hermes Desktop profile without `UV_FIND_LINKS`, verify plugin settings form paste/masking, attested model picker, and live chat.
-- **Merge, tag `v0.3.0`, and catalog handoff:** Merge the PR to `main`, cut annotated tag `v0.3.0`, update `catalog/maple-provider.yaml` (`version`, `sha`, `image`) from `v0.2.0` to the `v0.3.0` tag commit SHA, confirm the repo is public, and submit/update the `NousResearch/hermes-agent` `plugin-catalog/` PR.
-- **Unverified edge surfaces:** Live 403 plan gate / 503 billing-unconfirmed with an unentitled account (covered by classifier tests), Desktop plugin settings form paste/masking, and SSH/Docker/Cloud host smoke.
+- **GitHub CI (`ci.yml`):** green on PR #3 head `378cdb7` — `plugin-tests` and `live-wheel` passed on both Hermes `v1.0.6` and `main` against PyPI without `UV_FIND_LINKS`; PR #3 squash-merged to `main` as `d84ebb3`.
+- **Release close-out:** cut annotated tag `v0.3.0`, update `catalog/maple-provider.yaml` (`version`, `sha`, `image`) from `v0.2.0` to the `v0.3.0` tag commit SHA, confirm the repo is public, and submit/update the `NousResearch/hermes-agent` `plugin-catalog/` PR (bare-name/catalog discovery require Nous acceptance).
+- **Unverified edge surfaces:** Live 403 plan gate / 503 billing-unconfirmed with an unentitled account (covered by classifier tests), Desktop plugin settings form paste/masking UI, SSH/Docker/Cloud host smoke, and Nous catalog CI (legacy non-`hermes_sdk` imports currently pass under the documented grace-period warning).
