@@ -40,9 +40,13 @@ HERMES_HOME=$(mktemp -d) \
   /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
 # expect ok=true, warnings=[], isolation.verdict=in_process, isolation.host_ready=false
 
-# 4. Optional: install into a local Hermes CLI or Desktop profile from PyPI
-HERMES_HOME="$HOME/.hermes" /tmp/hermes-venv/bin/hermes plugins install "file://$PWD" --force --yes-deps --enable
+# 4. Optional isolated fresh-profile CLI smoke from PyPI (never mutates ~/.hermes)
+SMOKE_HOME=$(mktemp -d)
+HERMES_HOME="$SMOKE_HOME" /tmp/hermes-venv/bin/hermes plugins install "file://$PWD" --yes-deps --enable
+# After catalog listing, also verify bare-name install and Desktop catalog discovery in a separate clean profile.
 ```
+
+For Desktop verification use a separate clean `HERMES_HOME`/profile and the bundled Desktop `hermes` launcher; do not point smoke commands at your real `~/.hermes` profile. Catalog/bare-name install requires the Nous catalog listing; direct Git/file install works before then.
 
 ### Optional: local / offline SDK development
 

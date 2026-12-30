@@ -27,13 +27,13 @@ Hermes Agent (main loop, tools, vision, auxiliary tasks)
 
 ## Four-step setup (Desktop, CLI, SSH, Docker, Hermes Cloud)
 
-1. **Install the plugin and accept the `maple-sdk` dependency** (resolves `maple-sdk>=0.1,<0.2` directly from PyPI):
+1. **Install the plugin and accept the `maple-sdk` dependency** (resolves `maple-sdk>=0.1,<0.2` directly from PyPI). The bare catalog name and Desktop **Plugins → Catalog** entry become available after the Nous catalog listing is accepted; until then install from the public Git repository or a local checkout:
    ```sh
-   hermes plugins install maple-provider
-   # Headless / SSH / Docker / Cloud:
-   hermes plugins install maple-provider --yes-deps
+   hermes plugins install https://github.com/MaplePrivacyLabs/hermes-maple-provider --yes-deps --enable
+   # Headless / SSH / Docker / Cloud: add --yes-deps to the bare catalog name once listed:
+   # hermes plugins install maple-provider --yes-deps
    ```
-   Or install **Maple Private AI** from the Hermes Desktop Plugins catalog and accept the `maple-sdk` Python dependency prompt.
+   Or, once listed, install **Maple Private AI** from the Hermes Desktop Plugins catalog and accept the `maple-sdk` Python dependency prompt.
 2. **Confirm a paid Maple plan and create a dedicated API key:**
    Sign in at [app.maple.ai](https://app.maple.ai), verify your account has an eligible **paid Maple plan**, and create one dedicated key for this Hermes profile at [app.maple.ai/settings/api/keys/new](https://app.maple.ai/settings/api/keys/new). Copy it before dismissing the modal (keys are shown once).
 3. **Configure your key for this Hermes profile:**

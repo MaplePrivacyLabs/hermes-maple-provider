@@ -12,7 +12,15 @@
 
 ### 1. Install `maple-provider` and accept `maple-sdk`
 
-Interactive CLI:
+> **Catalog availability:** bare-name `hermes plugins install maple-provider` and Desktop **Plugins → Catalog → Maple Private AI** require the Nous catalog listing to be live. Until that listing is accepted, install from the public Git repository or a local checkout; dependency resolution from PyPI is the same.
+
+Direct Git install (works before catalog listing once the repository is public):
+
+```sh
+hermes plugins install https://github.com/MaplePrivacyLabs/hermes-maple-provider --yes-deps --enable
+```
+
+Once listed, interactive CLI:
 
 ```sh
 hermes plugins install maple-provider

@@ -25,10 +25,10 @@
 
 ## Supported Hermes surfaces
 
-All five surfaces use the **same four-step setup** (install plugin + accept `maple-sdk`, confirm paid plan + create key, paste key, pick model):
+All five surfaces use the **same four-step setup** (install plugin + accept `maple-sdk`, confirm paid plan + create key, paste key, pick model). Bare-name/catalog installation and Desktop catalog discovery require the Nous catalog listing; before acceptance install from the public Git repository or a local checkout.
 
-- **Hermes CLI (macOS, Linux, Windows):** Interactive `hermes plugins install maple-provider`, `hermes plugins config maple-provider`, `hermes model`.
-- **Hermes Desktop:** Install from the Plugins catalog, paste `MAPLE_HERMES_API_KEY` under **Plugins → Maple → Settings**, and pick a model under **Settings → Model**. Note that Desktop's `/api/providers/validate` endpoint hardcodes built-in keys and reports `reachable: false` for plugin keys; actual verification runs during model listing / first completion.
+- **Hermes CLI (macOS, Linux, Windows):** Interactive `hermes plugins install maple-provider` (once catalog-listed; otherwise install the Git URL), `hermes plugins config maple-provider`, `hermes model`.
+- **Hermes Desktop:** Install from the Plugins catalog once listed (or install the Git URL), paste `MAPLE_HERMES_API_KEY` under **Plugins → Maple → Settings**, and pick a model under **Settings → Model**. Note that Desktop's `/api/providers/validate` endpoint hardcodes built-in keys and reports `reachable: false` for plugin keys; actual verification runs during model listing / first completion.
 - **SSH / headless terminals:** Use `hermes plugins install maple-provider --yes-deps` to accept `maple-sdk` non-interactively, then `hermes plugins config maple-provider` and `hermes model`.
 - **Docker / containers:** Because attestation and encryption run entirely in process, **no `--network=host`, loopback proxy, or published local ports are required**. Only standard outbound HTTPS (`443`) to `enclave.trymaple.ai` (and Sigstore release-evidence hosts) is needed.
 - **Hermes Cloud:** Identical four-step plugin flow (`--yes-deps` supported); no local daemon or companion desktop app is needed.
