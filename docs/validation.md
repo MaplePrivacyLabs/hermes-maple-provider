@@ -1,12 +1,27 @@
-# Validation evidence — v0.3.0 migration (`maple-sdk`)
+# Validation evidence — v0.3.1 & v0.3.0 (`maple-sdk`)
+
+## v0.3.1 cold-process reasoning fix
+
+- **Defect (verified via fresh CLI E2E):** On a cold process with no live `/v1/models` catalog snapshot cached yet, `get_supported_reasoning_efforts()` and `build_reasoning_kwargs_extras()` called `get_model_record(model)` (returning `None`), silently omitting `reasoning_effort` even when explicit reasoning controls (`--reasoning none`, `--reasoning low`, or `reasoning_config`) were requested for `deepseek-v4-1-flash-1214`.
+- **Fix:** Added `COLD_REASONING_SPECS` in `maple_provider/catalog.py` for `DEFAULT_FALLBACK_MODEL` (`deepseek-v4-1-flash-1214`) only, matching the verified live production catalog spec (`mandatory=False`, `default_enabled=True`, `default_effort="high"`, `supported_efforts=("low", "high", "xhigh", "max")`, `has_tiers=True`). Warm live catalog snapshots continue to take precedence (including live records with different tiers or `reasoning=False`), unknown cold models keep tri-state `None` / `({}, {})`, and explicitly non-reasoning cold models keep `()` / `({}, {})`.
+- **Catalog pin status:** `v0.3.1` is prepared on branch pending PR/merge/tag; `catalog/maple-provider.yaml` stays pinned to released `v0.3.0` (`e71c271`) until `v0.3.1` is tagged.
+
+### v0.3.1 local validation gates (Hermes 1.0.6, Python 3.14.5)
+
+| Gate | Result |
+| --- | --- |
+| `ruff check .` | clean (`All checks passed!`) |
+| Full plugin pytest (`python -m pytest -q tests`) | **146 passed** (145 unit/seam + 1 real-wheel encrypted loopback, 0 skipped; adds 3 cold/warm reasoning & outgoing request seam tests) |
+| Mandatory live-wheel loopback (`MAPLE_REQUIRE_LIVE_WHEEL=1 pytest -q -rs tests/test_live_wheel_loopback.py`) | **1 passed** (1 attested Transport V2 session, 3 requests: `/v1/models` + sync SSE + async SSE via `tests/fixtures/maple_sdk_loopback.py`) |
+| Python 3.11 AST syntax check (`python3.11` over all 24 `.py` files) | clean (24 files) |
 
 ## v0.3.0 architecture & PyPI status
 
-- Plugin **`0.3.0`** is pure Python and depends on upstream **`maple-sdk>=0.1,<0.2`** (`MaplePrivacyLabs/Maple` `sdk/python`, merged in PR #2061; 89 SDK tests passed locally).
+- Plugin **`0.3.x`** is pure Python and depends on upstream **`maple-sdk>=0.1,<0.2`** (`MaplePrivacyLabs/Maple` `sdk/python`, merged in PR #2061; 89 SDK tests passed locally).
 - Embedded Rust build files, `cargo-deny`, and the plugin PyPI publish workflow have been removed. `MaplePrivacyLabs/Maple` owns building, testing, attesting, and publishing the 7 `maple-sdk` wheels via `.github/workflows/sdk-publish-pypi.yml` (`sdk-pypi` environment).
-- **PyPI publication status:** **`maple-sdk 0.1.0` is live on [PyPI](https://pypi.org/project/maple-sdk/)** (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels: `macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported, inline `py.typed` and `_native.pyi`). `catalog/maple-provider.yaml` stays pinned to released `v0.2.0` until `v0.3.0` is tagged.
+- **PyPI publication status:** **`maple-sdk 0.1.0` is live on [PyPI](https://pypi.org/project/maple-sdk/)** (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels: `macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported, inline `py.typed` and `_native.pyi`). `catalog/maple-provider.yaml` stays pinned to released `v0.3.0` (`e71c271`) until `v0.3.1` is tagged.
 
-## Local gates from live PyPI (Hermes 1.0.6, Python 3.14.5, no `UV_FIND_LINKS`)
+## v0.3.0 local gates from live PyPI (Hermes 1.0.6, Python 3.14.5, no `UV_FIND_LINKS`)
 
 Verified directly against PyPI `maple_sdk-0.1.0-cp311-abi3-macosx_11_0_arm64.whl` (`sha256:d69f1b285613297c68e9c4a0cd38486b872493b2cf1efaafd526e79b93e6042c`, `https://pypi.org/simple`):
 

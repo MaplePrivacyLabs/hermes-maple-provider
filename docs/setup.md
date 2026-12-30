@@ -6,7 +6,7 @@
 - **Paid Maple plan:** Sign in at [app.maple.ai](https://app.maple.ai) and confirm an eligible paid plan. Chat Completions requires a paid Maple plan on every authentication method; creating a key or seeing a `Free` model label in `/v1/models` does not grant unpaid API completions.
 - **Dedicated Maple API key:** Create one key per Hermes profile at [app.maple.ai/settings/api/keys/new](https://app.maple.ai/settings/api/keys/new) and copy it immediately (it is displayed only once).
 
-> **Dependency & platform note:** `maple-provider 0.3.0` depends on [`maple-sdk`](https://pypi.org/project/maple-sdk/) (`>=0.1,<0.2`), with `maple-sdk 0.1.0` published on PyPI as 7 prebuilt `cp311-abi3` wheels (`macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported). The standard commands below resolve `maple-sdk` directly from PyPI. For optional local/offline SDK development only, see `UV_FIND_LINKS` in [`RUNBOOK.md`](../RUNBOOK.md).
+> **Dependency & platform note:** `maple-provider 0.3.1` depends on [`maple-sdk`](https://pypi.org/project/maple-sdk/) (`>=0.1,<0.2`), with `maple-sdk 0.1.0` published on PyPI as 7 prebuilt `cp311-abi3` wheels (`macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported). The standard commands below resolve `maple-sdk` directly from PyPI. For optional local/offline SDK development only, see `UV_FIND_LINKS` in [`RUNBOOK.md`](../RUNBOOK.md).
 
 ## Step-by-step installation
 

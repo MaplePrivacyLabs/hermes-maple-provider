@@ -1,4 +1,4 @@
-# Frozen contract — v0.3.0
+# Frozen contract — v0.3.1
 
 ## Part 1 — `maple_sdk` (PyPI `maple-sdk>=0.1,<0.2`, `cp311-abi3`, zero runtime deps)
 
