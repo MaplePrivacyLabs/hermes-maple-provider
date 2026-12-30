@@ -10,7 +10,7 @@ Upstream `MaplePrivacyLabs/Maple` (`sdk/python`, merged in PR #2061) owns the Ru
 
 1. `pyproject.toml`, `plugin.yaml`, `CONTRACT.md`: version `0.3.0`, dependency `maple-sdk>=0.1,<0.2`, `[project]`-only manifest rules.
 2. `maple_provider/{sessions,transport,client,catalog,errors,profile,setup_flow}.py`: lazy `import maple_sdk` / `sys.modules["maple_sdk"]` loading, sentinel allowlist/rewrite, owner-scoped cancel, session keying, catalog/reasoning, fail-closed classifier, setup flow.
-3. `tests/`: 135 tests (134 fake/seam + 1 live wheel loopback via `tests/fixtures/maple_sdk_loopback.py`, copied from `MaplePrivacyLabs/Maple` `sdk/python/tests/conftest.py`).
+3. `tests/`: 143 tests (142 fake/seam + 1 live wheel loopback via `tests/fixtures/maple_sdk_loopback.py`, copied from `MaplePrivacyLabs/Maple` `sdk/python/tests/conftest.py`).
 4. `.github/workflows/ci.yml`: `plugin-tests` and `live-wheel` across Hermes `v1.0.6` and `main`, pulling `maple-sdk>=0.1,<0.2` from PyPI (no `UV_FIND_LINKS`).
 5. Docs & catalog: `README.md`, `SECURITY.md`, `AGENTS.md`, `docs/{setup,privacy,platforms,validation}.md`, `catalog/maple-provider.yaml`.
 

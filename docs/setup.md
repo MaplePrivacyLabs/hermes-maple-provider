@@ -88,8 +88,8 @@ auxiliary:
 **Important:** Uninstalling the plugin does **not** revoke your Maple API key and does not automatically delete profile `.env` entries or `plugin-data/maple-provider/` directories.
 
 1. **Clear the key in Hermes:**
-   - CLI: run `hermes plugins config maple-provider` and clear `MAPLE_HERMES_API_KEY` (or remove the `MAPLE_HERMES_API_KEY` entry from that profile's environment file).
-   - Desktop: open **Plugins → Maple → Settings**, clear **Maple API key**, and save.
+   - CLI: run `hermes config unset MAPLE_HERMES_API_KEY` in the target profile (for a named profile: `hermes -p <profile> config unset MAPLE_HERMES_API_KEY`, or remove the `MAPLE_HERMES_API_KEY` line from that profile's `.env` file). Note that leaving a secret field blank in `hermes plugins config maple-provider` preserves the existing key rather than clearing it.
+   - Desktop: remove or replace **Maple API key** in the target profile (or run `hermes config unset MAPLE_HERMES_API_KEY` for that profile, since blank secret edits preserve an existing key).
 2. **Revoke the key in Maple:**
    - Visit [app.maple.ai/settings/api/keys](https://app.maple.ai/settings/api/keys) and revoke the dedicated key created for this Hermes profile.
 3. **Uninstall the plugin (optional):**

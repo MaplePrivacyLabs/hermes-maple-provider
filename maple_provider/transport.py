@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import math
 import threading
@@ -257,6 +258,15 @@ def _missing_api_key_response(request: httpx.Request) -> httpx.Response:
     )
 
 
+def _safe_cancel_token(token: Any) -> None:
+    if token is None:
+        return
+    try:
+        token.cancel()
+    except Exception:
+        pass
+
+
 def _safe_cancel_response(resp: Any) -> None:
     if resp is None:
         return
@@ -361,6 +371,80 @@ class _ActiveRequestTracker:
             _safe_close_response(sdk_response)
 
 
+_SSE_DONE_MARKERS = (b"data: [DONE]", b"data:[DONE]")
+
+
+class _SseDoneHoldBuffer:
+    """Incremental SSE buffer that holds from a line-start `[DONE]` marker until SDK EOF."""
+
+    def __init__(self) -> None:
+        self._holding = False
+        self._held = bytearray()
+        self._candidate = bytearray()
+        self._at_line_start = True
+
+    def feed(self, raw: bytes) -> bytes | None:
+        if not raw:
+            return None
+        if self._holding:
+            self._held.extend(raw)
+            return None
+
+        out = bytearray()
+        data = bytes(self._candidate) + raw if self._candidate else raw
+        self._candidate.clear()
+
+        pos = 0
+        n = len(data)
+        while pos < n:
+            if not self._at_line_start:
+                nl = data.find(b"\n", pos)
+                cr = data.find(b"\r", pos)
+                if nl == -1 and cr == -1:
+                    out.extend(data[pos:])
+                    break
+                if nl == -1:
+                    brk = cr
+                elif cr == -1:
+                    brk = nl
+                else:
+                    brk = min(nl, cr)
+                out.extend(data[pos : brk + 1])
+                pos = brk + 1
+                self._at_line_start = True
+                continue
+
+            b0 = data[pos]
+            if b0 in (10, 13):  # \n or \r
+                out.append(b0)
+                pos += 1
+                continue
+
+            rem = data[pos:]
+            if any(rem.startswith(marker) for marker in _SSE_DONE_MARKERS):
+                self._holding = True
+                self._held.extend(rem)
+                break
+
+            if any(marker.startswith(rem) for marker in _SSE_DONE_MARKERS):
+                self._candidate.extend(rem)
+                break
+
+            self._at_line_start = False
+
+        return bytes(out) if out else None
+
+    def finish(self) -> bytes | None:
+        if self._candidate:
+            self._held.extend(self._candidate)
+            self._candidate.clear()
+        if not self._held:
+            return None
+        final = bytes(self._held)
+        self._held.clear()
+        return final
+
+
 class _MapleSyncByteStream(httpx.SyncByteStream):
     def __init__(
         self,
@@ -381,28 +465,27 @@ class _MapleSyncByteStream(httpx.SyncByteStream):
     def __iter__(self) -> Iterator[bytes]:
         try:
             iterator = iter(self._sdk_response.iter_chunks())
-            pending_done: bytes | None = None
+            done_buffer = _SseDoneHoldBuffer() if self._is_sse else None
             while True:
                 try:
                     chunk = next(iterator)
                 except StopIteration:
                     self._exhausted = True
-                    if pending_done is not None:
-                        yield pending_done
+                    if done_buffer is not None:
+                        tail = done_buffer.finish()
+                        if tail:
+                            yield tail
                     break
                 if not chunk:
                     continue
                 raw = bytes(chunk)
                 if _is_meaningful_chunk(raw, is_sse=self._is_sse):
                     self._post_delta = True
-                if self._is_sse and b"[DONE]" in raw:
-                    if pending_done is not None:
-                        yield pending_done
-                    pending_done = raw
+                if done_buffer is not None:
+                    emitted = done_buffer.feed(raw)
+                    if emitted:
+                        yield emitted
                     continue
-                if pending_done is not None:
-                    yield pending_done
-                    pending_done = None
                 yield raw
         except Exception as exc:
             mapped = map_maple_error(
@@ -446,27 +529,26 @@ class _MapleAsyncByteStream(httpx.AsyncByteStream):
     async def __aiter__(self) -> AsyncIterator[bytes]:
         it = iter(self._sdk_response.iter_chunks())
         try:
-            pending_done: bytes | None = None
+            done_buffer = _SseDoneHoldBuffer() if self._is_sse else None
             while True:
                 chunk = await asyncio.to_thread(next, it, _EOF)
                 if chunk is _EOF:
                     self._exhausted = True
-                    if pending_done is not None:
-                        yield pending_done
+                    if done_buffer is not None:
+                        tail = done_buffer.finish()
+                        if tail:
+                            yield tail
                     break
                 if not chunk:
                     continue
                 raw = bytes(chunk)
                 if _is_meaningful_chunk(raw, is_sse=self._is_sse):
                     self._post_delta = True
-                if self._is_sse and b"[DONE]" in raw:
-                    if pending_done is not None:
-                        yield pending_done
-                    pending_done = raw
+                if done_buffer is not None:
+                    emitted = done_buffer.feed(raw)
+                    if emitted:
+                        yield emitted
                     continue
-                if pending_done is not None:
-                    yield pending_done
-                    pending_done = None
                 yield raw
         except Exception as exc:
             mapped = map_maple_error(
@@ -563,6 +645,7 @@ class HermesMapleTransport(httpx.BaseTransport):
                 cancel_token=token,
             )
         except BaseException as exc:
+            _safe_cancel_token(token)
             self._tracker.unregister(req_id)
             if isinstance(exc, Exception):
                 mapped = map_maple_error(exc, post_delta=False, request=request)
@@ -655,20 +738,52 @@ class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
 
         token = sessions.make_cancel_token(sdk_client)
         req_id = self._tracker.register(owner_id, token)
+        loop = asyncio.get_running_loop()
+        cf_future: concurrent.futures.Future[Any] = concurrent.futures.Future()
+
+        def _run_request() -> None:
+            if not cf_future.set_running_or_notify_cancel():
+                return
+            try:
+                response = sdk_client.request(
+                    method,
+                    target_path,
+                    forwarded_headers,
+                    body,
+                    api_key,
+                    request_timeout_s=req_timeout_s,
+                    stream_idle_timeout_s=idle_timeout_s,
+                    cancel_token=token,
+                )
+            except BaseException as exc:
+                cf_future.set_exception(exc)
+            else:
+                cf_future.set_result(response)
+
+        def _cleanup_late_response(fut: concurrent.futures.Future[Any]) -> None:
+            if fut.cancelled():
+                return
+            try:
+                if fut.exception() is not None:
+                    return
+                late_response = fut.result()
+            except BaseException:
+                return
+            _safe_cancel_response(late_response)
+            _safe_close_response(late_response)
+
+        worker = threading.Thread(
+            target=_run_request,
+            name="maple-sdk-request",
+            daemon=True,
+        )
         try:
-            sdk_response = await asyncio.to_thread(
-                sdk_client.request,
-                method,
-                target_path,
-                forwarded_headers,
-                body,
-                api_key,
-                request_timeout_s=req_timeout_s,
-                stream_idle_timeout_s=idle_timeout_s,
-                cancel_token=token,
-            )
+            worker.start()
+            sdk_response = await asyncio.wrap_future(cf_future, loop=loop)
         except BaseException as exc:
+            _safe_cancel_token(token)
             self._tracker.unregister(req_id)
+            cf_future.add_done_callback(_cleanup_late_response)
             if isinstance(exc, Exception):
                 mapped = map_maple_error(exc, post_delta=False, request=request)
                 if mapped is not None:

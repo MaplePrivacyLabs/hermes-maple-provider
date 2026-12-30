@@ -13,7 +13,7 @@ Verified directly against PyPI `maple_sdk-0.1.0-cp311-abi3-macosx_11_0_arm64.whl
 | Gate | Result |
 | --- | --- |
 | Fresh zero-dep venv PyPI install (`pip install --no-cache-dir --only-binary :all: maple-sdk==0.1.0`) | Installed from `files.pythonhosted.org`; `maple_sdk.__version__ == "0.1.0"`, zero runtime deps, `py.typed` & `_native.pyi` (1,644 bytes) present, no local `direct_url.json` |
-| Full plugin pytest (`python -m pytest -q tests`) | **135 passed** (134 unit/seam + 1 real-wheel encrypted loopback, 0 skipped) |
+| Full plugin pytest (`python -m pytest -q tests`) | **143 passed** (142 unit/seam + 1 real-wheel encrypted loopback, 0 skipped) |
 | Mandatory live-wheel loopback (`MAPLE_REQUIRE_LIVE_WHEEL=1 pytest -q -rs tests/test_live_wheel_loopback.py`) | **1 passed** (1 attested Transport V2 session, 3 requests: `/v1/models` + sync SSE + async SSE via `tests/fixtures/maple_sdk_loopback.py`) |
 | `ruff check .` | clean (`All checks passed!`) |
 | `python tests/fakes/fake_maple_sdk.py` | `fake_maple_sdk self-test ok` |
