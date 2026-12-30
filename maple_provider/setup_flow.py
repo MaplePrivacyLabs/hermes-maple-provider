@@ -45,7 +45,7 @@ def _prompt_api_key(existing_key: str) -> tuple[str, bool, bool]:
 
     try:
         entered = prompt(question, default=default, password=True)
-    except KeyboardInterrupt, EOFError, SystemExit:
+    except (KeyboardInterrupt, EOFError, SystemExit):
         print("Cancelled.")
         return "", False, True
 

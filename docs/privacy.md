@@ -16,7 +16,7 @@
 3. maple-sdk (upstream PyO3 package from MaplePrivacyLabs/Maple sdk/python)
    │  • verifies AWS Nitro attestation document + AWS certificate chain
    │  • checks PCR0 allowlist (production by default)
-   │  • verifies Sigstore release evidence (PCR1/PCR2)
+   │  • verifies Sigstore release evidence (PCR1/PCR2), with signed-PCR0 fallback
    │  • negotiates X25519MLKEM768 + HKDF/ChaCha20 session (~3,570 s TTL)
    │  • seals request headers, API key, and prompt body into Transport V2
    ▼
@@ -33,7 +33,7 @@
 This plugin adds **no analytics or telemetry**. The following network interactions still occur during normal operation:
 
 - **Attestation & session establishment:** `maple-sdk` connects over HTTPS to `https://enclave.trymaple.ai` (`/v3/session`) to fetch and verify the enclave's AWS Nitro attestation document and establish a Transport V2 encrypted session.
-- **Sigstore release-evidence verification:** `maple-sdk` checks release-evidence metadata in memory to verify enclave measurements.
+- **Sigstore release-evidence verification:** `maple-sdk` checks release-evidence metadata in memory to verify enclave measurements after key exchange; if that check fails, the signed PCR0 allowlist is still required as the legacy fallback.
 - **Attested model catalog:** `GET /v1/models` runs through the attested encrypted session with your explicit API key when listing models or validating setup credentials.
 - **Encrypted inference:** `POST /v1/chat/completions` and `POST /v1/embeddings` are sealed inside Transport V2 (`/v2/request`). Inside the enclave, plaintext model input is forwarded to the selected upstream inference provider; provider processing and retention are separate from Hermes/Maple.
 - **Logging:** Maple host diagnostics may retain coarse method/route/stage/outcome/reason/status/count metadata (not raw prompts, responses, or credentials), under host log-group retention policy. "No analytics" applies only to code added by this plugin.

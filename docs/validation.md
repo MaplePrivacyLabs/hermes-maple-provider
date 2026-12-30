@@ -10,7 +10,7 @@
 
 | Gate | Result |
 | --- | --- |
-| Full plugin pytest (`python -m pytest -q tests`) | **132 passed** (131 unit/seam + 1 real-wheel encrypted loopback, 0 skipped) |
+| Full plugin pytest (`python -m pytest -q tests`) | **135 passed** (134 unit/seam + 1 real-wheel encrypted loopback, 0 skipped) |
 | Mandatory live-wheel loopback (`MAPLE_REQUIRE_LIVE_WHEEL=1 pytest -q -rs tests/test_live_wheel_loopback.py`) | **1 passed** (1 attested Transport V2 session, 3 requests: `/v1/models` + sync SSE + async SSE via `tests/fixtures/maple_sdk_loopback.py`) |
 | `ruff check .` | clean |
 | `python tests/fakes/fake_maple_sdk.py` | `fake_maple_sdk self-test ok` |

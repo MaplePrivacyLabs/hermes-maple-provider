@@ -125,7 +125,7 @@ def _positive_int(value: Any) -> int | None:
         return None
     try:
         ival = int(value)
-    except TypeError, ValueError:
+    except (TypeError, ValueError):
         return None
     return ival if ival > 0 else None
 

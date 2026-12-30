@@ -19,7 +19,7 @@ Hermes Agent (main loop, tools, vision, auxiliary tasks)
               POST /v1/chat/completions, POST /v1/embeddings
             • strips Authorization / Host; passes Bearer key per request only
             └─ maple-sdk (upstream PyO3 package from MaplePrivacyLabs/Maple sdk/python)
-                 • verifies Nitro attestation + AWS root chain + PCR0 + Sigstore release evidence
+                 • verifies Nitro attestation + AWS root chain + PCR0 allowlist + Sigstore release evidence (signed-PCR0 fallback)
                  • establishes X25519MLKEM768 session (~3,570 s TTL)
                  • encrypts every request & streams decrypted response chunks
                  └─ https://enclave.trymaple.ai  →  confidential enclave inference

@@ -562,11 +562,12 @@ class HermesMapleTransport(httpx.BaseTransport):
                 stream_idle_timeout_s=idle_timeout_s,
                 cancel_token=token,
             )
-        except Exception as exc:
+        except BaseException as exc:
             self._tracker.unregister(req_id)
-            mapped = map_maple_error(exc, post_delta=False, request=request)
-            if mapped is not None:
-                raise mapped from exc
+            if isinstance(exc, Exception):
+                mapped = map_maple_error(exc, post_delta=False, request=request)
+                if mapped is not None:
+                    raise mapped from exc
             raise
 
         if not self._tracker.attach_response(req_id, sdk_response):
@@ -585,7 +586,9 @@ class HermesMapleTransport(httpx.BaseTransport):
         )
         return httpx.Response(
             status_code=int(sdk_response.status),
-            headers=resp_headers,
+            headers=[
+                (k.encode("ascii"), v.encode("utf-8")) for k, v in resp_headers
+            ],
             stream=stream,
             request=request,
         )
@@ -664,11 +667,12 @@ class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
                 stream_idle_timeout_s=idle_timeout_s,
                 cancel_token=token,
             )
-        except Exception as exc:
+        except BaseException as exc:
             self._tracker.unregister(req_id)
-            mapped = map_maple_error(exc, post_delta=False, request=request)
-            if mapped is not None:
-                raise mapped from exc
+            if isinstance(exc, Exception):
+                mapped = map_maple_error(exc, post_delta=False, request=request)
+                if mapped is not None:
+                    raise mapped from exc
             raise
 
         if not self._tracker.attach_response(req_id, sdk_response):
@@ -687,7 +691,9 @@ class AsyncHermesMapleTransport(httpx.AsyncBaseTransport):
         )
         return httpx.Response(
             status_code=int(sdk_response.status),
-            headers=resp_headers,
+            headers=[
+                (k.encode("ascii"), v.encode("utf-8")) for k, v in resp_headers
+            ],
             stream=stream,
             request=request,
         )

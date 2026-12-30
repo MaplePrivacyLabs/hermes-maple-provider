@@ -697,3 +697,45 @@ def test_sse_done_waits_for_sdk_finality_rt2(sdk):
     with pytest.raises(MapleProtocolError) as exc:
         list(r2.iter_bytes())
     assert exc.value.maple_kind == "Protocol" and exc.value.post_delta is True
+
+
+def test_transport_preserves_utf8_response_headers(sdk):
+    sdk.enqueue(
+        MapleResponse(
+            status=200,
+            headers=[("content-type", "application/json"), ("x-note", "café")],
+            chunks=[b"{}"],
+        )
+    )
+    with httpx.Client(transport=HermesMapleTransport()) as client:
+        response = client.get(
+            f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+        )
+    assert response.status_code == 200
+    assert response.headers["x-note"] == "café"
+
+
+def test_sync_pre_header_keyboard_interrupt_unregisters_request(sdk):
+    sdk.enqueue(KeyboardInterrupt())
+    transport = HermesMapleTransport()
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+    with pytest.raises(KeyboardInterrupt):
+        transport.handle_request(request)
+    assert transport._tracker._active == {}
+
+
+def test_async_pre_header_cancelled_error_unregisters_request(sdk):
+    sdk.enqueue(asyncio.CancelledError())
+    transport = AsyncHermesMapleTransport()
+    request = httpx.Request(
+        "GET", f"{BASE_URL}/models", headers={"Authorization": f"Bearer {KEY}"}
+    )
+
+    async def _run() -> None:
+        with pytest.raises(asyncio.CancelledError):
+            await transport.handle_async_request(request)
+
+    asyncio.run(_run())
+    assert transport._tracker._active == {}

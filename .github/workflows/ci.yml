@@ -104,4 +104,5 @@ jobs:
           set -euo pipefail
           uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'maple-sdk>=0.1,<0.2' pytest==9.2.0 pytest-asyncio 'cryptography>=47,<52'
           /tmp/hermes-venv/bin/python -I -c 'import maple_sdk; assert maple_sdk.__version__'
+          /tmp/hermes-venv/bin/python -I -c 'import importlib.metadata, maple_sdk; assert maple_sdk.__version__ == importlib.metadata.version("maple-sdk") and maple_sdk.__version__.startswith("0.1.")'
           /tmp/hermes-venv/bin/python -m pytest -q -rs tests/test_live_wheel_loopback.py
