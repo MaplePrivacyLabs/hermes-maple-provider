@@ -1,6 +1,6 @@
 [project]
 name = "hermes-maple-provider"
-version = "0.3.0"
+version = "0.3.1"
 description = "Private AI for Hermes. Your data stays yours."
 readme = "README.md"
 license = { text = "MIT" }

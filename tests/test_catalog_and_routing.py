@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 import urllib.request
 from pathlib import Path
@@ -15,6 +16,7 @@ from fixtures.support import (
     KEY,
     KEY_ENV,
     MODELS_URL,
+    chat_completion_payload,
     listing,
     model,
 )
@@ -524,3 +526,171 @@ def test_validate_rejects_malformed_200_and_empty_data_rt2(profile, sdk):
     ):
         sdk.enqueue(json_response(200, bad))
         assert profile.validate_setup_api_key(KEY) is False
+
+
+def test_cold_default_reasoning_fallback_and_tristate_semantics(profile, monkeypatch):
+    # Cold process (no live catalog snapshot, even with API key unset): default model has
+    # verified fallback reasoning metadata.
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    expected_efforts = ("none", "low", "high", "xhigh", "max")
+    assert profile.supported_reasoning_efforts(DEFAULT_MODEL) == expected_efforts
+    assert profile.supported_reasoning_efforts(f"  {DEFAULT_MODEL}  ") == (
+        expected_efforts
+    )
+
+    for reasoning_config, expected_effort in (
+        ({"effort": "none"}, "none"),
+        ("none", "none"),
+        ({"effort": "low"}, "low"),
+        ({"effort": "medium"}, "low"),
+        ({"effort": "high"}, "high"),
+        ({"effort": "xhigh"}, "xhigh"),
+        ({"effort": "max"}, "max"),
+        ({"effort": "minimal"}, "low"),
+        ({"effort": "ultra"}, "max"),
+        ({"enabled": True}, "high"),
+        ({"enabled": False}, "none"),
+    ):
+        assert profile.build_api_kwargs_extras(
+            model=DEFAULT_MODEL, reasoning_config=reasoning_config
+        ) == ({}, {"reasoning_effort": expected_effort})
+
+    for unset_config in (None, {}, "default", "auto"):
+        assert profile.build_api_kwargs_extras(
+            model=DEFAULT_MODEL, reasoning_config=unset_config
+        ) == ({}, {})
+
+    # Unknown cold models keep tri-state None / empty kwargs extras.
+    assert profile.supported_reasoning_efforts("maple-unknown-cold") is None
+    assert profile.build_api_kwargs_extras(
+        model="maple-unknown-cold", reasoning_config={"effort": "low"}
+    ) == ({}, {})
+    assert profile.supported_reasoning_efforts(None) is None
+    assert profile.supported_reasoning_efforts("") is None
+
+    # Models known cold to be explicitly non-reasoning stay () / ({}, {}).
+    monkeypatch.setitem(
+        catalog.COLD_REASONING_SPECS, "maple-cold-nonreasoning-spec", None
+    )
+    assert profile.supported_reasoning_efforts("maple-cold-nonreasoning-spec") == ()
+    assert profile.build_api_kwargs_extras(
+        model="maple-cold-nonreasoning-spec", reasoning_config={"effort": "high"}
+    ) == ({}, {})
+
+    monkeypatch.setitem(
+        catalog.COLD_MODEL_CAPABILITIES,
+        "maple-cold-nonreasoning-cap",
+        {"supports_reasoning": False},
+    )
+    assert profile.supported_reasoning_efforts("maple-cold-nonreasoning-cap") == ()
+    assert profile.build_api_kwargs_extras(
+        model="maple-cold-nonreasoning-cap", reasoning_config={"effort": "high"}
+    ) == ({}, {})
+
+
+def test_warm_live_catalog_overrides_cold_reasoning_fallback(profile, sdk):
+    assert profile.supported_reasoning_efforts(DEFAULT_MODEL) == (
+        "none",
+        "low",
+        "high",
+        "xhigh",
+        "max",
+    )
+
+    # Live catalog with different tiers + mandatory=True overrides cold fallback.
+    sdk.enqueue(
+        listing(
+            model(
+                DEFAULT_MODEL,
+                reasoning=True,
+                reasoning_spec={
+                    "mandatory": True,
+                    "default_enabled": True,
+                    "default_effort": "medium",
+                    "supported_efforts": ["low", "medium"],
+                },
+            )
+        )
+    )
+    assert profile.fetch_models(api_key=KEY, base_url=BASE_URL) == [DEFAULT_MODEL]
+    assert profile.supported_reasoning_efforts(DEFAULT_MODEL) == ("low", "medium")
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"enabled": False}
+    ) == ({}, {"reasoning_effort": "low"})
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"effort": "xhigh"}
+    ) == ({}, {"reasoning_effort": "medium"})
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"enabled": True}
+    ) == ({}, {"reasoning_effort": "medium"})
+
+    # Live catalog marking default model non-reasoning overrides cold fallback with () / ({}, {}).
+    sdk.enqueue(listing(model(DEFAULT_MODEL, reasoning=False)))
+    assert profile.fetch_models(api_key=KEY, base_url=BASE_URL) == [DEFAULT_MODEL]
+    assert profile.supported_reasoning_efforts(DEFAULT_MODEL) == ()
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"effort": "low"}
+    ) == ({}, {})
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"enabled": False}
+    ) == ({}, {})
+
+    # Live catalog omitting the default model stays authoritative (unknown -> None).
+    sdk.enqueue(listing(model("maple-live-other", reasoning=False)))
+    assert profile.fetch_models(api_key=KEY, base_url=BASE_URL) == ["maple-live-other"]
+    assert profile.supported_reasoning_efforts(DEFAULT_MODEL) is None
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"effort": "low"}
+    ) == ({}, {})
+
+    # Clearing caches restores cold fallback for the default model.
+    profile.invalidate_catalog_cache()
+    assert profile.supported_reasoning_efforts(DEFAULT_MODEL) == (
+        "none",
+        "low",
+        "high",
+        "xhigh",
+        "max",
+    )
+    assert profile.build_api_kwargs_extras(
+        model=DEFAULT_MODEL, reasoning_config={"effort": "none"}
+    ) == ({}, {"reasoning_effort": "none"})
+
+
+def test_cold_reasoning_effort_sent_in_outgoing_request_seam(profile, sdk):
+    from agent.transports.chat_completions import ChatCompletionsTransport
+
+    transport = ChatCompletionsTransport()
+    client = profile.create_client(api_key=KEY)
+    messages = [{"role": "user", "content": "ping"}]
+
+    cases = (
+        (DEFAULT_MODEL, {"effort": "none"}, "none"),
+        (DEFAULT_MODEL, {"effort": "low"}, "low"),
+        (DEFAULT_MODEL, None, None),
+        ("maple-unknown-cold", {"effort": "low"}, None),
+    )
+
+    for model_id, reasoning_config, expected_wire_effort in cases:
+        sdk.enqueue_json(chat_completion_payload("ok", model_id=model_id))
+        api_kwargs = transport.build_kwargs(
+            model=model_id,
+            messages=messages,
+            provider_profile=profile,
+            provider_name="maple",
+            base_url=BASE_URL,
+            reasoning_config=reasoning_config,
+        )
+        resp = client.chat.completions.create(**api_kwargs)
+        assert resp.choices[0].message.content == "ok"
+
+        body = json.loads(sdk.requests[-1].body.decode("utf-8"))
+        if expected_wire_effort is None:
+            assert "reasoning_effort" not in body
+        else:
+            assert body["reasoning_effort"] == expected_wire_effort
+
+    # Every call stayed cold: zero /v1/models fetches occurred.
+    assert [(r.method, r.path) for r in sdk.requests] == [
+        ("POST", "/v1/chat/completions"),
+    ] * len(cases)

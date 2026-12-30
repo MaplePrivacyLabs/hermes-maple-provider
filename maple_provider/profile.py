@@ -107,7 +107,7 @@ class MapleProfile(ProviderProfile):
         return catalog.get_model_context_length(model)
 
     def supported_reasoning_efforts(self, model: str | None) -> tuple[str, ...] | None:
-        """Return weak-to-strong supported reasoning efforts for *model*, or None if cold/unknown."""
+        """Return weak-to-strong supported reasoning efforts for *model*, () if non-reasoning, or None if unknown."""
         return catalog.get_supported_reasoning_efforts(model)
 
     def build_api_kwargs_extras(
@@ -116,7 +116,7 @@ class MapleProfile(ProviderProfile):
         reasoning_config: dict[str, Any] | None = None,
         **context: Any,
     ) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Clamp Hermes reasoning settings to top-level `reasoning_effort` for Maple models."""
+        """Clamp Hermes reasoning settings to top-level `reasoning_effort` (live catalog or cold default fallback)."""
         return catalog.build_reasoning_kwargs_extras(
             model=context.get("model"),
             reasoning_config=reasoning_config,

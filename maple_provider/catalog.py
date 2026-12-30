@@ -72,6 +72,20 @@ class MapleReasoningSpec:
     has_tiers: bool = True
 
 
+# Cold-start reasoning specs for known fallback models only (verified against live
+# production `/v1/models`). Warm live catalog records always take precedence.
+# A `None` entry marks a model known cold to be explicitly non-reasoning (`()`).
+COLD_REASONING_SPECS: dict[str, MapleReasoningSpec | None] = {
+    DEFAULT_FALLBACK_MODEL: MapleReasoningSpec(
+        mandatory=False,
+        default_enabled=True,
+        default_effort="high",
+        supported_efforts=("low", "high", "xhigh", "max"),
+        has_tiers=True,
+    )
+}
+
+
 @dataclass(frozen=True)
 class MapleModelRecord:
     id: str
@@ -353,14 +367,49 @@ def get_model_context_length(model: str) -> int | None:
     return None
 
 
+def _resolve_reasoning_spec(
+    model: str | None,
+) -> tuple[bool, MapleReasoningSpec | None]:
+    """Resolve `(known, reasoning_spec)` from the live catalog first, then cold fallback.
+
+    Returns `(False, None)` when *model* is empty or unknown, `(True, None)` when *model* is
+    known and explicitly non-reasoning (or lacks a spec), and `(True, spec)` when reasoning is
+    supported. When a warm live catalog snapshot is cached for the active scope, live records
+    take precedence over cold fallbacks.
+    """
+    cleaned = model.strip() if isinstance(model, str) else ""
+    if not cleaned:
+        return False, None
+
+    snap = _current_snapshot()
+    if snap is not None and snap.records:
+        rec = snap.records.get(cleaned)
+        if rec is None:
+            return False, None
+        if not rec.supports_reasoning or rec.reasoning is None:
+            return True, None
+        return True, rec.reasoning
+
+    cold_caps = COLD_MODEL_CAPABILITIES.get(cleaned)
+    if cleaned in COLD_REASONING_SPECS:
+        spec = COLD_REASONING_SPECS[cleaned]
+        if spec is None or (
+            cold_caps is not None and cold_caps.get("supports_reasoning") is False
+        ):
+            return True, None
+        return True, spec
+    if cold_caps is not None and cold_caps.get("supports_reasoning") is False:
+        return True, None
+    return False, None
+
+
 def get_supported_reasoning_efforts(model: str | None) -> tuple[str, ...] | None:
-    """Tri-state reasoning effort vocabulary: tuple (weak->strong, incl none) or () for none/unknown."""
-    rec = get_model_record(model)
-    if rec is None:
+    """Tri-state reasoning effort vocabulary: weak->strong tuple (incl. 'none' when optional), () if non-reasoning, or None if unknown."""
+    known, spec = _resolve_reasoning_spec(model)
+    if not known:
         return None
-    if not rec.supports_reasoning or rec.reasoning is None:
+    if spec is None:
         return ()
-    spec = rec.reasoning
     if not spec.has_tiers:
         levels = ("minimal", "low", "medium", "high", "xhigh", "max")
         return levels if spec.mandatory else ("none", *levels)
@@ -405,16 +454,14 @@ def build_reasoning_kwargs_extras(
     model: str | None,
     reasoning_config: Any,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Map Hermes reasoning_config to Maple top-level `reasoning_effort` (tiers + toggles)."""
+    """Map Hermes reasoning_config to Maple top-level `reasoning_effort` (live catalog, cold fallback for default model)."""
     enabled, requested_effort = _parse_reasoning_config(reasoning_config)
     if enabled is None and requested_effort is None:
         return {}, {}
 
-    rec = get_model_record(model)
-    if rec is None or not rec.supports_reasoning or rec.reasoning is None:
+    known, spec = _resolve_reasoning_spec(model)
+    if not known or spec is None:
         return {}, {}
-
-    spec = rec.reasoning
     if spec.has_tiers:
         enabled_levels = tuple(lvl for lvl in spec.supported_efforts if lvl != "none")
         if not enabled_levels:
