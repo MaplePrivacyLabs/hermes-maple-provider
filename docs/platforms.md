@@ -3,15 +3,15 @@
 ## Hermes compatibility
 
 - **Minimum Hermes version:** `requires_hermes: ">=1.0.6"` (validated against Hermes `1.0.6` and current `main`).
-- **Isolation mode:** `plugins.isolation: in_process` only. `MapleProfile` overrides `create_client()` to supply the attested in-process client, so `isolation.host_ready` is `false` and `plugins.isolation: host` refuses to load the provider (matching built-in/official native-SDK provider plugins).
+- **Isolation mode:** `plugins.isolation: in_process` only. `MapleProfile` overrides `create_client()` to supply the attested in-process client, so `isolation.host_ready` is `false` and `plugins.isolation: host` refuses to load the provider (matching built-in/official SDK provider plugins).
 - **Python runtime:** `requires-python = ">=3.11"`. `maple-sdk` (`>=0.1,<0.2`) ships prebuilt `cp311-abi3` wheels targeting **CPython 3.11, 3.12, 3.13, and 3.14 with the GIL enabled**, with **zero runtime Python dependencies** (`openai` and `httpx` are supplied by Hermes).
 - **Unsupported builds:** No source distribution (`sdist`) is published, and free-threaded Python builds (`3.13t`, `3.14t`) are unsupported.
 
 ## Upstream `maple-sdk` wheel matrix
 
-`maple-sdk` is maintained in [`MaplePrivacyLabs/Maple` (`sdk/python`)](https://github.com/MaplePrivacyLabs/Maple/tree/master/sdk/python) and published via `.github/workflows/sdk-publish-pypi.yml` (GitHub environment `sdk-pypi`, Sigstore provenance + PyPI Trusted Publishing). **`maple-sdk 0.1.0` is pending initial PyPI publication**; until it is live on PyPI, local development and validation use a local `maple-sdk` wheel via `UV_FIND_LINKS`, and once published Hermes installs `maple-sdk>=0.1,<0.2` directly from PyPI.
+`maple-sdk` is maintained in [`MaplePrivacyLabs/Maple` (`sdk/python`)](https://github.com/MaplePrivacyLabs/Maple/tree/master/sdk/python) and published via `.github/workflows/sdk-publish-pypi.yml` (GitHub environment `sdk-pypi`, Sigstore provenance + PyPI Trusted Publishing). **`maple-sdk 0.1.0` is published on [PyPI](https://pypi.org/project/maple-sdk/)**, so Hermes resolves and installs `maple-sdk>=0.1,<0.2` directly from PyPI by default. Optional local-wheel overrides via `UV_FIND_LINKS` are only needed for local or offline SDK development (see [`RUNBOOK.md`](../RUNBOOK.md)).
 
-Upstream `maple-sdk` builds and tests **seven prebuilt `cp311-abi3` wheels** on both CPython 3.11 and 3.14:
+`maple-sdk 0.1.0` publishes **seven prebuilt `cp311-abi3` wheels** (tested on both CPython 3.11 and 3.14; CPython 3.11–3.14 GIL enabled, no sdist, free-threaded unsupported):
 
 | Target wheel tag | OS / Arch | Minimum OS / libc | Python ABI |
 | --- | --- | --- | --- |

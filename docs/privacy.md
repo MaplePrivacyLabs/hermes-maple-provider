@@ -13,7 +13,7 @@
    │    POST /v1/chat/completions, POST /v1/embeddings
    │  • strips Authorization & Host; extracts Bearer key per request
    ▼
-3. maple-sdk (upstream PyO3 package from MaplePrivacyLabs/Maple sdk/python)
+3. maple-sdk (PyPI maple-sdk>=0.1,<0.2; upstream PyO3 package from MaplePrivacyLabs/Maple sdk/python)
    │  • verifies AWS Nitro attestation document + AWS certificate chain
    │  • checks PCR0 allowlist (production by default)
    │  • verifies Sigstore release evidence (PCR1/PCR2), with signed-PCR0 fallback

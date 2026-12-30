@@ -4,7 +4,7 @@ Pure-Python Hermes model-provider plugin (`0.3.0`) depending on `maple-sdk>=0.1,
 
 Upstream `MaplePrivacyLabs/Maple` (`sdk/python`, merged in PR #2061) owns the Rust/PyO3 `maple-sdk` package, its 7-wheel build/test matrix, and PyPI Trusted Publishing via `.github/workflows/sdk-publish-pypi.yml` and the `sdk-pypi` GitHub environment.
 
-> **Current status:** `maple-sdk 0.1.0` is pending initial publication on PyPI (`https://pypi.org/pypi/maple-sdk/json` currently returns 404). Until it is published, GitHub CI in this repository is expected to fail when installing `maple-sdk>=0.1,<0.2` from PyPI, and `catalog/maple-provider.yaml` remains pinned to the released `v0.2.0` tag.
+> **Current status:** `maple-sdk 0.1.0` is published on [PyPI](https://pypi.org/project/maple-sdk/) with all 7 prebuilt `cp311-abi3` wheels (`macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported). Standard local installs, `hermes plugins validate --install-deps`, and GitHub CI resolve `maple-sdk>=0.1,<0.2` directly from PyPI without `UV_FIND_LINKS`. `catalog/maple-provider.yaml` remains pinned to the released `v0.2.0` tag until `v0.3.0` is tagged.
 
 ## What to review (priority order)
 
@@ -26,12 +26,7 @@ UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-1
 uv pip install --python /tmp/hermes-venv/bin/python -r requirements-dev.txt
 uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'cryptography>=47,<52'
 
-# 1a. Before maple-sdk 0.1.0 is live on PyPI: install a local wheel (never distribute it)
-mkdir -p /tmp/maple-sdk-local-wheel
-cp /path/to/maple_sdk-0.1.0-cp311-abi3-*.whl /tmp/maple-sdk-local-wheel/
-uv pip install --python /tmp/hermes-venv/bin/python --no-deps /tmp/maple-sdk-local-wheel/maple_sdk-0.1.0-*.whl
-
-# 1b. After maple-sdk 0.1.0 is live on PyPI: install normally from PyPI
+# 1. Install maple-sdk from PyPI (primary path; no UV_FIND_LINKS)
 uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'maple-sdk>=0.1,<0.2'
 
 # 2. Run plugin tests, linter, fake SDK self-test, and mandatory real-wheel loopback
@@ -40,31 +35,38 @@ uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'maple-s
 /tmp/hermes-venv/bin/python tests/fakes/fake_maple_sdk.py
 MAPLE_REQUIRE_LIVE_WHEEL=1 /tmp/hermes-venv/bin/python -m pytest -q -rs tests/test_live_wheel_loopback.py
 
-# 3a. Hermes plugin validation BEFORE PyPI is live (local wheel directory only)
-HERMES_HOME=$(mktemp -d) UV_FIND_LINKS=/tmp/maple-sdk-local-wheel \
+# 3. Hermes plugin validation from PyPI (no UV_FIND_LINKS)
+HERMES_HOME=$(mktemp -d) \
   /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
 # expect ok=true, warnings=[], isolation.verdict=in_process, isolation.host_ready=false
 
-# 3b. Hermes plugin validation AFTER PyPI is live (no UV_FIND_LINKS)
-HERMES_HOME=$(mktemp -d) \
-  /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
-
-# 4. Optional: install into a local Hermes CLI or Desktop profile
-# Before PyPI is live, prefix with UV_FIND_LINKS=/tmp/maple-sdk-local-wheel; after PyPI is live, omit it.
+# 4. Optional: install into a local Hermes CLI or Desktop profile from PyPI
 HERMES_HOME="$HOME/.hermes" /tmp/hermes-venv/bin/hermes plugins install "file://$PWD" --force --yes-deps --enable
 ```
 
-## Release & catalog steps (after `maple-sdk 0.1.0` is live on PyPI)
+### Optional: local / offline SDK development
 
-1. **Publish `maple-sdk 0.1.0` from `MaplePrivacyLabs/Maple`:**
-   - Complete PyPI Trusted Publisher setup for project `maple-sdk` targeting `MaplePrivacyLabs/Maple`, workflow `.github/workflows/sdk-publish-pypi.yml`, environment `sdk-pypi`.
-   - Dispatch `sdk-publish-pypi.yml` with `version=0.1.0`, `dry_run=false` on protected `master`, and verify `https://pypi.org/pypi/maple-sdk/json` serves all 7 wheels.
-2. **Verify plugin CI from PyPI:**
-   - Re-run `.github/workflows/ci.yml` on this PR and confirm both `plugin-tests` and `live-wheel` pass on Hermes `v1.0.6` and `main` without `UV_FIND_LINKS`.
-3. **Smoke-test fresh CLI and Desktop install from PyPI:**
-   - Install `maple-provider` into a clean Hermes CLI and Desktop profile with no `UV_FIND_LINKS`, configure `MAPLE_HERMES_API_KEY`, and verify attested model listing and live chat.
-4. **Merge and tag `v0.3.0`:**
+Only when testing an unreleased local `maple-sdk` build offline (never redistribute local test wheels):
+
+```sh
+mkdir -p /tmp/maple-sdk-local-wheel
+cp /path/to/maple_sdk-0.1.0-cp311-abi3-*.whl /tmp/maple-sdk-local-wheel/
+uv pip install --python /tmp/hermes-venv/bin/python --no-deps --force-reinstall /tmp/maple-sdk-local-wheel/maple_sdk-*.whl
+HERMES_HOME=$(mktemp -d) UV_FIND_LINKS=/tmp/maple-sdk-local-wheel \
+  /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json
+```
+
+## Release & catalog steps (post-PyPI flow)
+
+`maple-sdk 0.1.0` is live on PyPI (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels). Remaining steps to release `v0.3.0`:
+
+1. **Verify plugin CI is green from PyPI:**
+   - Push the updated branch and confirm `.github/workflows/ci.yml` passes both `plugin-tests` and `live-wheel` on Hermes `v1.0.6` and `main` without `UV_FIND_LINKS`.
+2. **Smoke-test fresh CLI and Desktop install from PyPI:**
+   - Verify clean Hermes CLI and Hermes Desktop installation of `maple-provider` without `UV_FIND_LINKS`, configure `MAPLE_HERMES_API_KEY`, and confirm attested model listing and live chat.
+3. **Merge and tag `v0.3.0`:**
    - Merge the `maple-sdk` migration PR to `main` and cut annotated tag `v0.3.0` on the merged release commit.
-5. **Update `catalog/maple-provider.yaml` and submit Nous catalog PR:**
+4. **Update `catalog/maple-provider.yaml`:**
    - Update `version: "0.3.0"`, `sha:`, and `image:` in `catalog/maple-provider.yaml` to the `v0.3.0` tag commit SHA (kept pinned to `v0.2.0` until `v0.3.0` is tagged).
-   - Ensure the repository is public and open/update the `NousResearch/hermes-agent` `plugin-catalog/` PR requesting `Verified` tier.
+5. **Submit/update the Nous catalog PR:**
+   - Ensure the repository is public and open/update the `NousResearch/hermes-agent` `plugin-catalog/` PR pointing to the `v0.3.0` commit SHA and requesting `Verified` tier.

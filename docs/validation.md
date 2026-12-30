@@ -1,20 +1,29 @@
 # Validation evidence — v0.3.0 migration (`maple-sdk`)
 
-## v0.3.0 architecture summary
+## v0.3.0 architecture & PyPI status
 
-- Plugin **`0.3.0`** is now pure Python and depends on upstream **`maple-sdk>=0.1,<0.2`** (`MaplePrivacyLabs/Maple` `sdk/python`, merged in PR #2061; 89 SDK tests passed locally).
+- Plugin **`0.3.0`** is pure Python and depends on upstream **`maple-sdk>=0.1,<0.2`** (`MaplePrivacyLabs/Maple` `sdk/python`, merged in PR #2061; 89 SDK tests passed locally).
 - Embedded Rust build files, `cargo-deny`, and the plugin PyPI publish workflow have been removed. `MaplePrivacyLabs/Maple` owns building, testing, attesting, and publishing the 7 `maple-sdk` wheels via `.github/workflows/sdk-publish-pypi.yml` (`sdk-pypi` environment).
-- **PyPI publication status:** `maple-sdk 0.1.0` is **pending initial PyPI publication** (`https://pypi.org/pypi/maple-sdk/json` currently returns 404). Local validation below used a locally built validated wheel (`maple_sdk-0.1.0-cp311-abi3-macosx_11_0_arm64.whl`, never distributed). `catalog/maple-provider.yaml` stays pinned to released `v0.2.0` until `v0.3.0` is tagged after PyPI is live.
+- **PyPI publication status:** **`maple-sdk 0.1.0` is live on [PyPI](https://pypi.org/project/maple-sdk/)** (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels: `macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported, inline `py.typed` and `_native.pyi`). `catalog/maple-provider.yaml` stays pinned to released `v0.2.0` until `v0.3.0` is tagged.
 
-## Local gates (Hermes 1.0.6, Python 3.14.5, local `maple-sdk 0.1.0` wheel)
+## Local gates from live PyPI (Hermes 1.0.6, Python 3.14.5, no `UV_FIND_LINKS`)
+
+Verified directly against PyPI `maple_sdk-0.1.0-cp311-abi3-macosx_11_0_arm64.whl` (`sha256:d69f1b285613297c68e9c4a0cd38486b872493b2cf1efaafd526e79b93e6042c`, `https://pypi.org/simple`):
 
 | Gate | Result |
 | --- | --- |
+| Fresh zero-dep venv PyPI install (`pip install --no-cache-dir --only-binary :all: maple-sdk==0.1.0`) | Installed from `files.pythonhosted.org`; `maple_sdk.__version__ == "0.1.0"`, zero runtime deps, `py.typed` & `_native.pyi` (1,644 bytes) present, no local `direct_url.json` |
 | Full plugin pytest (`python -m pytest -q tests`) | **135 passed** (134 unit/seam + 1 real-wheel encrypted loopback, 0 skipped) |
 | Mandatory live-wheel loopback (`MAPLE_REQUIRE_LIVE_WHEEL=1 pytest -q -rs tests/test_live_wheel_loopback.py`) | **1 passed** (1 attested Transport V2 session, 3 requests: `/v1/models` + sync SSE + async SSE via `tests/fixtures/maple_sdk_loopback.py`) |
-| `ruff check .` | clean |
+| `ruff check .` | clean (`All checks passed!`) |
 | `python tests/fakes/fake_maple_sdk.py` | `fake_maple_sdk self-test ok` |
-| `HERMES_HOME=$(mktemp -d) UV_FIND_LINKS=/tmp/maple-sdk-local-wheel hermes plugins validate . --install-deps --json` | `ok=True`, `warnings=[]`, `isolation.verdict="in_process"`, `isolation.host_ready=False`, security scan `safe` |
+| Python 3.11 AST syntax check (`python3.11` over all 24 `.py` files) | clean (24 files) |
+| `HERMES_HOME=$(mktemp -d) hermes plugins validate . --install-deps --json` (no `UV_FIND_LINKS`, clean `UV_CACHE_DIR`) | `ok=True`, `warnings=[]`, `isolation.verdict="in_process"`, `isolation.host_ready=False`, security scan `safe`; `uv.lock` resolved `maple-sdk 0.1.0` from `https://pypi.org/simple` with matching PyPI wheel sha256 |
+
+## Fresh Hermes CLI PyPI smoke (2026-12-30, clean temp `HERMES_HOME`, no `UV_FIND_LINKS`)
+
+- Installed `maple-provider 0.3.0` via `hermes plugins install "file://$PWD" --yes-deps --enable` into a clean temporary `HERMES_HOME` (without modifying `~/.hermes`). PM resolved `maple-sdk 0.1.0` directly from `https://pypi.org/simple` (`sha256:d69f1b285613297c68e9c4a0cd38486b872493b2cf1efaafd526e79b93e6042c`) and enabled `maple-provider`.
+- Executed a minimal live production enclave oneshot query (`hermes chat --oneshot -Q --ignore-rules --provider maple -m deepseek-v4-1-flash-1214 --max-turns 1 --run-budget 45 -q 'Reply with exactly: pypi-cli-ok'`) with `MAPLE_HERMES_API_KEY` passed only via process environment: exited 0 and returned `pypi-cli-ok`.
 
 ## Prior v0.2.0 live enclave / CLI / Desktop baseline (2026-12-22)
 
@@ -23,9 +32,9 @@ The plugin runtime surface (`maple.invalid` sentinel, `HermesMapleTransport`, `M
 - Dev & Prod live checks: `validate_setup_api_key`, 10-model `/v1/models` catalog, 3 multi-turn completions on one session, forced tool call, 16x16 vision image (`Red`), reasoning effort `low`, mid-stream cancel (`MapleCancelledError`), bad PCR fail-closed (`Attestation`), bad key HTTP 401.
 - Hermes CLI 1.0.6 oneshot chat (`hermes-maple-ok`) and Hermes Desktop 1.0.8 macOS arm64 chat UI (`model chip: maple: deepseek-v4-1-flash-1214`, `1048576` context window).
 
-## Blocked / remaining external checks
+## Remaining release & external checks
 
-- **PyPI publication of `maple-sdk==0.1.0`:** Waiting on PyPI Trusted Publisher setup and `sdk-publish-pypi.yml` (`dry_run=false`) in `MaplePrivacyLabs/Maple` (all 7 wheels across macOS 11.0+ arm64/x86_64, manylinux_2_28 x86_64/aarch64, musllinux_1_2 x86_64/aarch64, win_amd64).
-- **GitHub CI (`ci.yml`):** Expected red on both `plugin-tests` and `live-wheel` (Hermes `v1.0.6` and `main`) until `maple-sdk==0.1.0` is live on PyPI (no `UV_FIND_LINKS` in CI).
-- **Post-PyPI fresh CLI/Desktop install & v0.3.0 release:** Re-run `hermes plugins validate . --install-deps --json` and CLI/Desktop install without `UV_FIND_LINKS`, tag `v0.3.0`, update `catalog/maple-provider.yaml` from `v0.2.0` to `v0.3.0`, and submit/update the Nous catalog PR.
+- **GitHub CI (`ci.yml`):** Push updated PR branch and verify both `plugin-tests` and `live-wheel` pass green on Hermes `v1.0.6` and `main` against PyPI without `UV_FIND_LINKS`.
+- **Fresh Hermes Desktop smoke from PyPI:** Install `maple-provider` into a clean Hermes Desktop profile without `UV_FIND_LINKS`, verify plugin settings form paste/masking, attested model picker, and live chat.
+- **Merge, tag `v0.3.0`, and catalog handoff:** Merge the PR to `main`, cut annotated tag `v0.3.0`, update `catalog/maple-provider.yaml` (`version`, `sha`, `image`) from `v0.2.0` to the `v0.3.0` tag commit SHA, confirm the repo is public, and submit/update the `NousResearch/hermes-agent` `plugin-catalog/` PR.
 - **Unverified edge surfaces:** Live 403 plan gate / 503 billing-unconfirmed with an unentitled account (covered by classifier tests), Desktop plugin settings form paste/masking, and SSH/Docker/Cloud host smoke.

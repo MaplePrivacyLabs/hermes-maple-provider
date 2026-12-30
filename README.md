@@ -6,7 +6,7 @@
 
 Attestation (AWS Nitro enclave verification, PCR0 allowlist, and Sigstore release evidence) and end-to-end Transport V2 encryption (`X25519MLKEM768` + HKDF/ChaCha20) run **inside the Hermes process** via the zero-dependency [`maple-sdk`](https://pypi.org/project/maple-sdk/) (`>=0.1,<0.2`) PyO3 wheel from [`MaplePrivacyLabs/Maple` (`sdk/python`)](https://github.com/MaplePrivacyLabs/Maple/tree/master/sdk/python). No Maple Work install, no `maple-agent proxy`, no local loopback ports, and no Docker host networking are needed.
 
-> **Release status:** `maple-sdk 0.1.0` on PyPI is pending initial publication from `MaplePrivacyLabs/Maple`. Once published, normal Hermes installation resolves `maple-sdk>=0.1,<0.2` from PyPI automatically; for local development and testing before publication, supply a local `maple-sdk` wheel via `UV_FIND_LINKS` (see [RUNBOOK.md](RUNBOOK.md)).
+> **Dependency availability:** `maple-sdk 0.1.0` is published on [PyPI](https://pypi.org/project/maple-sdk/) with 7 prebuilt `cp311-abi3` wheels (`macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported). Normal Hermes installation resolves `maple-sdk>=0.1,<0.2` directly from PyPI; optional local/offline wheel testing is documented in [RUNBOOK.md](RUNBOOK.md).
 
 ## Architecture & data path
 
@@ -27,7 +27,7 @@ Hermes Agent (main loop, tools, vision, auxiliary tasks)
 
 ## Four-step setup (Desktop, CLI, SSH, Docker, Hermes Cloud)
 
-1. **Install the plugin and accept the `maple-sdk` dependency** *(normal install once `maple-sdk 0.1.0` is live on PyPI)*:
+1. **Install the plugin and accept the `maple-sdk` dependency** (resolves `maple-sdk>=0.1,<0.2` directly from PyPI):
    ```sh
    hermes plugins install maple-provider
    # Headless / SSH / Docker / Cloud:

@@ -2,7 +2,7 @@
 
 ## Part 1 — `maple_sdk` (PyPI `maple-sdk>=0.1,<0.2`, `cp311-abi3`, zero runtime deps)
 
-Owned and published by `MaplePrivacyLabs/Maple` (`sdk/python`, workflow `.github/workflows/sdk-publish-pypi.yml`, environment `sdk-pypi`). `maple-sdk 0.1.0` is pending initial PyPI publication. Ships prebuilt `cp311-abi3` wheels only (no sdist), inline `py.typed` and `_native.pyi` type stubs, and zero runtime Python dependencies.
+Owned and published by `MaplePrivacyLabs/Maple` (`sdk/python`, workflow `.github/workflows/sdk-publish-pypi.yml`, environment `sdk-pypi`). `maple-sdk 0.1.0` is published on PyPI with 7 prebuilt `cp311-abi3` wheels (`macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, no sdist, free-threaded unsupported), inline `py.typed` and `_native.pyi` type stubs, and zero runtime Python dependencies.
 
 ```python
 ErrorKind = Literal[
