@@ -1,31 +1,39 @@
-# Frozen contract — v0.2.0
+# Frozen contract — v0.3.0
 
-Lane A implements Part 1. Lane B exposes Part 2. Lane C tests against both.
+## Part 1 — `maple_sdk` (PyPI `maple-sdk>=0.1,<0.2`, `cp311-abi3`, zero runtime deps)
 
-## Part 1 — `maple_provider_native` (PyPI `maple-provider-native==0.2.0`, `abi3-py311`, zero runtime deps)
+Owned and published by `MaplePrivacyLabs/Maple` (`sdk/python`, workflow `.github/workflows/sdk-publish-pypi.yml`, environment `sdk-pypi`). `maple-sdk 0.1.0` is pending initial PyPI publication. Ships prebuilt `cp311-abi3` wheels only (no sdist), inline `py.typed` and `_native.pyi` type stubs, and zero runtime Python dependencies.
 
 ```python
-MapleErrorKind = Literal[
+ErrorKind = Literal[
     "Config", "Attestation", "Protocol", "Timeout", "Network", "Cancelled"
 ]
+Pcr0Environment = Literal["production", "development"]
 
 
 class MapleError(Exception):
-    kind: MapleErrorKind
+    kind: ErrorKind
     message: str
 
 
 class CancelToken:
+    def __init__(self) -> None: ...
     def cancel(self) -> None: ...  # thread-safe, idempotent
     @property
     def is_cancelled(self) -> bool: ...
 
 
 class MapleResponse:
-    status: int
-    headers: list[tuple[str, str]]  # repeats preserved
+    @property
+    def status(self) -> int: ...
+    @property
+    def headers(self) -> list[tuple[str, str]]: ...  # repeats preserved
 
-    def iter_chunks(self) -> Iterator[bytes]: ...
+    def __enter__(self) -> Self: ...
+    def __exit__(self, _exc_type, _exc_value, _traceback) -> None: ...
+    def iter_chunks(self) -> Self: ...
+    def __iter__(self) -> Self: ...
+    def __next__(self) -> bytes: ...
     def cancel(self) -> None: ...
     def close(self) -> None: ...
 
@@ -33,11 +41,11 @@ class MapleResponse:
 class MapleClient:
     def __init__(
         self,
-        base_url="https://enclave.trymaple.ai",
-        pcr0_env="production",
+        base_url: str = "https://enclave.trymaple.ai",
+        pcr0_env: Pcr0Environment = "production",
         *,
-        cache_namespace_root=None,
-        allow_insecure_loopback=False,
+        cache_namespace_root: bytes | str | None = None,
+        allow_insecure_loopback: bool = False,
     ) -> None: ...
     def request(
         self,
@@ -54,15 +62,15 @@ class MapleClient:
 ```
 
 - Backend 4xx/5xx are `MapleResponse` (status/headers/body), never `MapleError`.
-- SDK framing/decryption/finality failures = `Protocol`; Nitro/PCR/release = `Attestation`; wrapper deadlines/reqwest timeout = `Timeout`; DNS/TCP = `Network`; CancelToken = `Cancelled`; bad URL/config/header = `Config`.
+- SDK framing/decryption/finality failures = `Protocol`; Nitro/PCR/release = `Attestation`; wrapper deadlines/reqwest timeout = `Timeout`; DNS/TCP = `Network`; `CancelToken` = `Cancelled`; bad URL/config/header or forked-child runtime reuse = `Config`.
 - `http://` rejected unless `allow_insecure_loopback=True` AND exact loopback host (`127.0.0.1`/`localhost`/`::1`). Plugin always passes `False`.
-- Cancel: `request()` selects on token through attestation+Start; stream task selects on token per chunk. `response.cancel()` fires same token. Bounded channel capacity 8; `__next__` releases GIL via `allow_threads(blocking_recv)`; `Drop` only cancel+abort (never `block_on`).
-- Deadlines: request deadline to Start; SSE then stream-idle per chunk; non-SSE keeps request deadline across body. Maple Rust `maple-sdk` git dep @ `6f14d258…` `default-features=false`; one process runtime; shared ReleaseVerifier per env (`new_with_release_verifier`).
-- No generic httpx adapter in the native wheel; plugin owns HTTPX. `import maple_provider_native` must work with no third-party packages.
+- Cancel: `request()` selects on token through attestation+Start; stream task selects on token per chunk. `response.cancel()` fires the request's token; `response.close()` stops only that response without cancelling a shared `CancelToken`.
+- Deadlines: request deadline to Start (default 300s); SSE then stream-idle per chunk (default 360s); non-SSE keeps both deadlines across body. Shared in-process runtime and per-env release verifier live in upstream `maple-sdk`.
+- No generic httpx adapter in `maple-sdk`; plugin owns HTTPX. `import maple_sdk` must work with no third-party packages.
 
 ## Part 2 — plugin injection surface
 
-- `maple_provider.sessions.set_sdk_factory(factory: Callable[..., MapleClient] | None) -> None`; `None` imports `maple_provider_native`. `sys.modules["maple_provider_native"]` injection also works.
+- `maple_provider.sessions.set_sdk_factory(factory: Callable[..., MapleClient] | None) -> None`; `None` imports `maple_sdk`. `sys.modules["maple_sdk"]` injection also works.
 - `maple_provider.sessions.reset_sessions() -> None`
 - `maple_provider.catalog.clear_caches() -> None`; `profile.invalidate_catalog_cache()` calls it; restores initial fallback capabilities.
 
@@ -70,5 +78,5 @@ class MapleClient:
 
 `name="maple"`, `base_url="https://maple.invalid/v1"`, `models_url="https://maple.invalid/maple/models"`, `hostname="maple.invalid"`, `hostnames=("maple.invalid",)`, `supports_health_check=False`, `strict_client=True`, `supports_vision=True`, `fallback_models=("deepseek-v4-1-flash-1214",)`, aux/vision default `deepseek-v4-1-flash-1214`, cold `model_capabilities` `{context_window:1048576, supports_vision:true, supports_tools:true, supports_reasoning:true}`, `HERMES_SKIP_TRANSPORT_WRAP=True`, async `_real_client=sync_client`, relative imports only, no private Hermes imports, `classify_api_error` never `None` + explicit `should_fallback=False`/`should_rotate_credential=False`.
 
-## Frozen files (Phase 0)
-`plugin.yaml`, `pyproject.toml` (no build-system/dev groups), `tests/fakes/fake_maple_sdk.py`, `CONTRACT.md`.
+## Frozen files
+`plugin.yaml`, `pyproject.toml` (no `build-system` / dev groups), `tests/fakes/fake_maple_sdk.py`, `CONTRACT.md`.

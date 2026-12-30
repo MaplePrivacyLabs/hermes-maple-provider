@@ -10,9 +10,4 @@ target/
 .DS_Store
 *.log
 
-native/target/
-native/dist/
-native/.venv/
-native/**/*.so
-native/**/*.pyd
 *.whl

@@ -6,7 +6,7 @@ on:
   pull_request:
   workflow_dispatch:
   schedule:
-    # Weekly Hermes main compatibility and Rust advisory check (Mondays 09:17 UTC).
+    # Weekly Hermes main and maple-sdk compatibility check (Mondays 09:17 UTC).
     - cron: "17 9 * * 1"
 
 permissions:
@@ -43,6 +43,7 @@ jobs:
           uv venv /tmp/hermes-venv --python 3.14
           UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-agent --python /tmp/hermes-venv/bin/python
           uv pip install --python /tmp/hermes-venv/bin/python -r requirements-dev.txt
+          uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'maple-sdk>=0.1,<0.2'
 
       - name: Run plugin tests, ruff lint, and fake SDK self-test
         run: |
@@ -51,80 +52,7 @@ jobs:
           /tmp/hermes-venv/bin/ruff check .
           /tmp/hermes-venv/bin/python tests/fakes/fake_maple_sdk.py
 
-  native:
-    name: Native binding (lint, build, Python 3.11 & 3.14 wheel tests)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-        working-directory: native
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable action
-        id: rust
-        with:
-          toolchain: 1.94.1
-          components: rustfmt, clippy
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.14.0"
-
-      - name: Rust fmt and clippy
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
-        run: |
-          set -euo pipefail
-          cargo fmt --check
-          cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Build locked abi3 wheel and check metadata
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
-        run: |
-          set -euo pipefail
-          uv venv --python 3.11 .venv
-          export PATH="$PWD/.venv/bin:$PWD/.venv/Scripts:$PATH"
-          uv pip install --only-binary :all: maturin==1.17.0 twine==7.0.0
-          maturin build --release --locked -i python --out dist
-          wheels=(dist/maple_provider_native-*.whl)
-          all_files=(dist/*)
-          test "${#wheels[@]}" -eq 1
-          test "${#all_files[@]}" -eq 1
-          twine check "${wheels[0]}"
-
-      - name: Test wheel on Python 3.11 and 3.14
-        run: |
-          set -euo pipefail
-          for py in 3.11 3.14; do
-            uv python install "$py"
-            venv=$(mktemp -d)
-            uv venv --python "$py" "$venv"
-            python="$venv/bin/python"
-            uv pip install --python "$python" --no-deps dist/maple_provider_native-*.whl
-            "$python" -I -c '
-          import maple_provider_native
-          assert maple_provider_native.__version__
-          assert maple_provider_native.MapleClient()
-          '
-            uv pip install --python "$python" --only-binary :all: pytest==9.2.0 'cryptography>=47'
-            "$python" -IB -m pytest -p no:cacheprovider -q tests
-            rm -rf "$venv"
-          done
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: native-wheel-ci-${{ github.run_id }}-${{ github.run_attempt }}
-          path: native/dist/maple_provider_native-*.whl
-          if-no-files-found: error
-          retention-days: 7
-
   live-wheel:
-    needs: native
     name: Live wheel loopback (Hermes ${{ matrix.hermes_ref }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -141,18 +69,11 @@ jobs:
         with:
           version: "0.14.0"
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native-wheel-ci-${{ github.run_id }}-${{ github.run_attempt }}
-          path: dist
-
-      - name: Prepare Hermes runtime and validate plugin against built wheel
+      - name: Prepare Hermes runtime and validate plugin from PyPI
         env:
           HERMES_REF: ${{ matrix.hermes_ref }}
         run: |
           set -euo pipefail
-          wheels=(dist/maple_provider_native-*.whl)
-          test "${#wheels[@]}" -eq 1
           git clone --depth 1 --branch "$HERMES_REF" https://github.com/NousResearch/hermes-agent.git /tmp/hermes-agent
           uv venv /tmp/hermes-venv --python 3.14
           UV_PROJECT_ENVIRONMENT=/tmp/hermes-venv uv sync --frozen --project /tmp/hermes-agent --python /tmp/hermes-venv/bin/python
@@ -160,7 +81,7 @@ jobs:
           validate_home=$(mktemp -d)
           stderr_log="$validate_home/validate.stderr"
           stdout_json="$validate_home/validate.json"
-          HERMES_HOME="$validate_home" UV_FIND_LINKS="$PWD/dist" \
+          HERMES_HOME="$validate_home" \
             /tmp/hermes-venv/bin/hermes plugins validate . --install-deps --json \
             >"$stdout_json" 2>"$stderr_log"
           cat "$stderr_log" >&2
@@ -176,38 +97,11 @@ jobs:
           assert report["warnings"] == [], f"unexpected validation warnings: {report['warnings']}"
           PY
 
-      - name: Install native wheel into test venv and run real-wheel loopback suite
+      - name: Install maple-sdk from PyPI and run real-wheel loopback suite
         env:
           MAPLE_REQUIRE_LIVE_WHEEL: "1"
         run: |
           set -euo pipefail
-          uv pip install --python /tmp/hermes-venv/bin/python --no-deps dist/maple_provider_native-*.whl
-          uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: pytest==9.2.0 pytest-asyncio 'cryptography>=47'
-          /tmp/hermes-venv/bin/python -I -c 'import maple_provider_native; assert maple_provider_native.__version__'
+          uv pip install --python /tmp/hermes-venv/bin/python --only-binary :all: 'maple-sdk>=0.1,<0.2' pytest==9.2.0 pytest-asyncio 'cryptography>=47,<52'
+          /tmp/hermes-venv/bin/python -I -c 'import maple_sdk; assert maple_sdk.__version__'
           /tmp/hermes-venv/bin/python -m pytest -q -rs tests/test_live_wheel_loopback.py
-
-  cargo-deny:
-    name: Native Rust advisories (cargo-deny)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-        working-directory: native
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable action
-        id: rust
-        with:
-          toolchain: 1.94.1
-
-      - name: Install cargo-deny and check RustSec advisories and bans
-        env:
-          RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.name }}
-        run: |
-          set -euo pipefail
-          cargo install --locked cargo-deny@0.21.0
-          cargo deny check advisories bans

@@ -6,9 +6,11 @@
 - **Paid Maple plan:** Sign in at [app.maple.ai](https://app.maple.ai) and confirm an eligible paid plan. Chat Completions requires a paid Maple plan on every authentication method; creating a key or seeing a `Free` model label in `/v1/models` does not grant unpaid API completions.
 - **Dedicated Maple API key:** Create one key per Hermes profile at [app.maple.ai/settings/api/keys/new](https://app.maple.ai/settings/api/keys/new) and copy it immediately (it is displayed only once).
 
+> **PyPI availability note:** `maple-provider 0.3.0` depends on `maple-sdk>=0.1,<0.2` from PyPI (`maple-sdk 0.1.0` is pending initial publication from `MaplePrivacyLabs/Maple`). Once published, the standard commands below work directly against PyPI. For local development or testing beforehand, prefix `hermes plugins validate` / `hermes plugins install` with `UV_FIND_LINKS=/path/to/local-wheel-dir` containing a local `maple-sdk` wheel (never redistribute local test wheels).
+
 ## Step-by-step installation
 
-### 1. Install `maple-provider` and accept `maple-provider-native`
+### 1. Install `maple-provider` and accept `maple-sdk`
 
 Interactive CLI:
 
@@ -16,7 +18,7 @@ Interactive CLI:
 hermes plugins install maple-provider
 ```
 
-Accept the prompt to install the `maple-provider-native` Python dependency.
+Accept the prompt to install the `maple-sdk` Python dependency.
 
 Headless environments (SSH, Docker, CI, Hermes Cloud):
 
@@ -24,7 +26,7 @@ Headless environments (SSH, Docker, CI, Hermes Cloud):
 hermes plugins install maple-provider --yes-deps
 ```
 
-Hermes Desktop: open **Plugins → Catalog**, choose **Maple Private AI**, and confirm installation of the `maple-provider-native` dependency.
+Hermes Desktop: open **Plugins → Catalog**, choose **Maple Private AI**, and confirm installation of the `maple-sdk` dependency.
 
 ### 2. Configure `MAPLE_HERMES_API_KEY`
 
@@ -103,10 +105,10 @@ auxiliary:
 | **403 `model_not_available_on_plan`** | Account plan does not include Chat Completions or the chosen model | Confirm an eligible paid Maple plan at [app.maple.ai](https://app.maple.ai), or switch to a model included on your plan. This is not a bad API key. |
 | **403 `usage_limit_reached` / `free_tier_token_limit_exceeded`** | Plan quota or token limit exhausted | Check your plan limits at [app.maple.ai](https://app.maple.ai). |
 | **503 billing unconfirmed** | Maple could not transiently confirm billing status | Treated as transient `overloaded` (retryable); wait briefly and retry. Do not treat as an upgrade prompt. |
-| **Attestation failure** (`server_error`, non-retryable) | Enclave Nitro attestation, PCR0 policy, or Sigstore release evidence failed verification | Fail-closed by design. Check that `MAPLE_SDK_BACKEND` and `MAPLE_SDK_PCR0_ENV` are not mis-paired in your shell environment, and update `maple-provider-native` / `maple-provider` if enclave releases rotated. |
+| **Attestation failure** (`server_error`, non-retryable) | Enclave Nitro attestation, PCR0 policy, or Sigstore release evidence failed verification | Fail-closed by design. Check that `MAPLE_SDK_BACKEND` and `MAPLE_SDK_PCR0_ENV` are not mis-paired in your shell environment, and update `maple-sdk` / `maple-provider` if enclave releases rotated. |
 | **Plugin refused under `plugins.isolation: host`** | Host isolation refuses profiles that override `create_client()` | Switch back to default `plugins.isolation: in_process`. |
 | **`hermes doctor` shows Maple `(key configured)` without an HTTP check** | Intentional (`supports_health_check=False`) | `maple.invalid` is a non-resolving sentinel; `hermes doctor` skips raw HTTP probes by design. |
-| **Foreign `model.base_url` or `provider: custom` to `enclave.trymaple.ai`** | Unset `model.base_url` / a provider base URL; keep the default `maple.invalid` sentinel so validation cannot probe a foreign origin with your key. | Manually pointing `provider: custom` at `https://enclave.trymaple.ai/v1` bypasses this plugin | Always select `provider: maple` so traffic goes through attested in-process encryption. |
+| **Foreign `model.base_url` or `provider: custom` to `enclave.trymaple.ai`** | Overriding `model.base_url` or pointing `provider: custom` at `https://enclave.trymaple.ai/v1` bypasses the sentinel and attested transport | Unset `model.base_url` and always select `provider: maple` so traffic goes through attested in-process encryption. |
 
 ## Internal development backend override (non-production)
 

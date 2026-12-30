@@ -1,6 +1,6 @@
 """Real-wheel end-to-end loopback test through HermesMapleTransport and MapleProfile.
 
-Auto-skips when `maple_provider_native` is not installed (unless `MAPLE_REQUIRE_LIVE_WHEEL=1`).
+Auto-skips when `maple_sdk` is not installed (unless `MAPLE_REQUIRE_LIVE_WHEEL=1`).
 """
 
 from __future__ import annotations
@@ -31,27 +31,27 @@ def _require_or_skip(reason: str) -> None:
     pytest.skip(reason)
 
 
-def _import_native() -> Any:
+def _import_maple_sdk() -> Any:
     try:
-        import maple_provider_native  # type: ignore[import-not-found]
+        import maple_sdk  # type: ignore[import-not-found]
     except ImportError as exc:
-        _require_or_skip(f"maple_provider_native is not importable ({exc})")
-    return maple_provider_native
+        _require_or_skip(f"maple_sdk is not importable ({exc})")
+    return maple_sdk
 
 
 def _load_loopback_server_cls(repo_root: Path) -> type[Any]:
-    conftest_path = repo_root / "native" / "tests" / "conftest.py"
-    if not conftest_path.is_file():
-        _require_or_skip(f"native loopback server module not found at {conftest_path}")
+    loopback_path = repo_root / "tests" / "fixtures" / "maple_sdk_loopback.py"
+    if not loopback_path.is_file():
+        _require_or_skip(f"maple_sdk loopback server module not found at {loopback_path}")
 
-    module_name = "_maple_native_loopback_conftest"
+    module_name = "_maple_sdk_loopback_fixture"
     cached = sys.modules.get(module_name)
     if cached is not None and hasattr(cached, "Server"):
         return cached.Server
 
-    spec = importlib.util.spec_from_file_location(module_name, conftest_path)
+    spec = importlib.util.spec_from_file_location(module_name, loopback_path)
     if spec is None or spec.loader is None:
-        _require_or_skip(f"unable to load module spec from {conftest_path}")
+        _require_or_skip(f"unable to load module spec from {loopback_path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     try:
@@ -59,7 +59,7 @@ def _load_loopback_server_cls(repo_root: Path) -> type[Any]:
     except ImportError as exc:
         sys.modules.pop(module_name, None)
         _require_or_skip(
-            f"native loopback server dependency unavailable (needs cryptography>=47): {exc}"
+            f"maple_sdk loopback server dependency unavailable (needs cryptography>=47): {exc}"
         )
     except Exception:
         sys.modules.pop(module_name, None)
@@ -85,7 +85,7 @@ def _running_loopback_server(server_cls: type[Any]) -> Iterator[Any]:
 def test_live_wheel_loopback_models_sync_and_async_streams(
     profile: Any, repo_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    native = _import_native()
+    sdk_mod = _import_maple_sdk()
     server_cls = _load_loopback_server_cls(repo_root)
 
     monkeypatch.setenv("MAPLE_HERMES_API_KEY", LIVE_TEST_API_KEY)
@@ -94,7 +94,7 @@ def test_live_wheel_loopback_models_sync_and_async_streams(
 
     with _running_loopback_server(server_cls) as server:
         sessions.set_sdk_factory(
-            lambda **_kw: native.MapleClient(
+            lambda **_kw: sdk_mod.MapleClient(
                 server.url,
                 "development",
                 allow_insecure_loopback=True,
