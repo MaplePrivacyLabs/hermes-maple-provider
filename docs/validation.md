@@ -38,8 +38,9 @@ The plugin runtime surface (`maple.invalid` sentinel, `HermesMapleTransport`, `M
 - Dev & Prod live checks: `validate_setup_api_key`, 10-model `/v1/models` catalog, 3 multi-turn completions on one session, forced tool call, 16x16 vision image (`Red`), reasoning effort `low`, mid-stream cancel (`MapleCancelledError`), bad PCR fail-closed (`Attestation`), bad key HTTP 401.
 - Hermes CLI 1.0.6 oneshot chat (`hermes-maple-ok`) and Hermes Desktop 1.0.8 macOS arm64 chat UI (`model chip: maple: deepseek-v4-1-flash-1214`, `1048576` context window).
 
-## Remaining release & external checks
+## Release close-out
 
-- **GitHub CI (`ci.yml`):** green on PR #3 head `378cdb7` — `plugin-tests` and `live-wheel` passed on both Hermes `v1.0.6` and `main` against PyPI without `UV_FIND_LINKS`; PR #3 squash-merged to `main` as `d84ebb3`.
-- **Release close-out:** cut annotated tag `v0.3.0`, update `catalog/maple-provider.yaml` (`version`, `sha`, `image`) from `v0.2.0` to the `v0.3.0` tag commit SHA, confirm the repo is public, and submit/update the `NousResearch/hermes-agent` `plugin-catalog/` PR (bare-name/catalog discovery require Nous acceptance).
-- **Unverified edge surfaces:** Live 403 plan gate / 503 billing-unconfirmed with an unentitled account (covered by classifier tests), Desktop plugin settings form paste/masking UI, SSH/Docker/Cloud host smoke, and Nous catalog CI (legacy non-`hermes_sdk` imports currently pass under the documented grace-period warning).
+- **GitHub CI:** PR #3 head `378cdb7` passed all four jobs (`plugin-tests` + `live-wheel` on Hermes `v1.0.6` and `main`) against PyPI without `UV_FIND_LINKS`; squash-merged to `main` as `d84ebb3`.
+- **Release tag:** annotated `v0.3.0` on `e71c271`; `catalog/maple-provider.yaml` on `main` pins `version: "0.3.0"`, `sha` and `image` to that tag commit; repository visibility is PUBLIC.
+- **Catalog PR:** `NousResearch/hermes-agent` `plugin-catalog/maple-provider.yaml` submission (omit `tier`, request `Verified`); bare-name/Desktop catalog installs wait on Nous acceptance.
+- **Unverified edge surfaces:** Live 403 plan gate / 503 billing-unconfirmed with an unentitled account (covered by classifier tests), Desktop plugin settings form paste/masking UI, SSH/Docker/Cloud host smoke, and Nous catalog CI (legacy non-`hermes_sdk` imports pass under the documented grace-period warning).

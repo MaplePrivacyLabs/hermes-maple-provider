@@ -1,5 +1,3 @@
-# Draft entry for a PR to NousResearch/hermes-agent plugin-catalog/.
-# Update sha/version at release tag; omit tier and request Verified in the PR body.
 name: maple-provider
 title: Maple Private AI
 repo: https://github.com/MaplePrivacyLabs/hermes-maple-provider
@@ -13,5 +11,8 @@ description: "Private AI for Hermes. Your data stays yours. Ask a question, talk
 docs_url: https://github.com/MaplePrivacyLabs/hermes-maple-provider#readme
 image: https://raw.githubusercontent.com/MaplePrivacyLabs/hermes-maple-provider/e71c271058b6b61c093d428caf70adae82164c31/assets/maple.jpg
 capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
   requires_env:
     - MAPLE_HERMES_API_KEY
