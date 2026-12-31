@@ -4,7 +4,7 @@
 
 - **Defect (verified via fresh CLI E2E):** On a cold process with no live `/v1/models` catalog snapshot cached yet, `get_supported_reasoning_efforts()` and `build_reasoning_kwargs_extras()` called `get_model_record(model)` (returning `None`), silently omitting `reasoning_effort` even when explicit reasoning controls (`--reasoning none`, `--reasoning low`, or `reasoning_config`) were requested for `deepseek-v4-1-flash-1214`.
 - **Fix:** Added `COLD_REASONING_SPECS` in `maple_provider/catalog.py` for `DEFAULT_FALLBACK_MODEL` (`deepseek-v4-1-flash-1214`) only, matching the verified live production catalog spec (`mandatory=False`, `default_enabled=True`, `default_effort="high"`, `supported_efforts=("low", "high", "xhigh", "max")`, `has_tiers=True`). Warm live catalog snapshots continue to take precedence (including live records with different tiers or `reasoning=False`), unknown cold models keep tri-state `None` / `({}, {})`, and explicitly non-reasoning cold models keep `()` / `({}, {})`.
-- **Catalog pin status:** `v0.3.1` is prepared on branch pending PR/merge/tag; `catalog/maple-provider.yaml` stays pinned to released `v0.3.0` (`e71c271`) until `v0.3.1` is tagged.
+- **Catalog pin status:** `v0.3.1` is merged on `main` (PR #4, `38e219ac`); the final disclosure/docs commit, annotated tag, and catalog pin update remain pending, so `catalog/maple-provider.yaml` stays pinned to released `v0.3.0` (`e71c271`) until `v0.3.1` is tagged.
 
 ### v0.3.1 local validation gates (Hermes 1.0.6, Python 3.14.5)
 
