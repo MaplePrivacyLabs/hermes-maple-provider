@@ -4,7 +4,7 @@
 
 - **Defect (verified via fresh CLI E2E):** On a cold process with no live `/v1/models` catalog snapshot cached yet, `get_supported_reasoning_efforts()` and `build_reasoning_kwargs_extras()` called `get_model_record(model)` (returning `None`), silently omitting `reasoning_effort` even when explicit reasoning controls (`--reasoning none`, `--reasoning low`, or `reasoning_config`) were requested for `deepseek-v4-1-flash-1214`.
 - **Fix:** Added `COLD_REASONING_SPECS` in `maple_provider/catalog.py` for `DEFAULT_FALLBACK_MODEL` (`deepseek-v4-1-flash-1214`) only, matching the verified live production catalog spec (`mandatory=False`, `default_enabled=True`, `default_effort="high"`, `supported_efforts=("low", "high", "xhigh", "max")`, `has_tiers=True`). Warm live catalog snapshots continue to take precedence (including live records with different tiers or `reasoning=False`), unknown cold models keep tri-state `None` / `({}, {})`, and explicitly non-reasoning cold models keep `()` / `({}, {})`.
-- **Catalog pin status:** `v0.3.1` is merged on `main` (PR #4, `38e219ac`); the final disclosure/docs commit, annotated tag, and catalog pin update remain pending, so `catalog/maple-provider.yaml` stays pinned to released `v0.3.0` (`e71c271`) until `v0.3.1` is tagged.
+- **Catalog pin status:** `v0.3.1` is tagged at `ef7e6bf` (PR #5); `catalog/maple-provider.yaml` pins `version: "0.3.1"`, `sha`, and `image` to that tag commit.
 
 ### v0.3.1 local validation gates (Hermes 1.0.6, Python 3.14.5)
 
@@ -19,7 +19,7 @@
 
 - Plugin **`0.3.x`** is pure Python and depends on upstream **`maple-sdk>=0.1,<0.2`** (`MaplePrivacyLabs/Maple` `sdk/python`, merged in PR #2061; 89 SDK tests passed locally).
 - Embedded Rust build files, `cargo-deny`, and the plugin PyPI publish workflow have been removed. `MaplePrivacyLabs/Maple` owns building, testing, attesting, and publishing the 7 `maple-sdk` wheels via `.github/workflows/sdk-publish-pypi.yml` (`sdk-pypi` environment).
-- **PyPI publication status:** **`maple-sdk 0.1.0` is live on [PyPI](https://pypi.org/project/maple-sdk/)** (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels: `macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported, inline `py.typed` and `_native.pyi`). `catalog/maple-provider.yaml` stays pinned to released `v0.3.0` (`e71c271`) until `v0.3.1` is tagged.
+- **PyPI publication status:** **`maple-sdk 0.1.0` is live on [PyPI](https://pypi.org/project/maple-sdk/)** (`https://pypi.org/pypi/maple-sdk/json` serves all 7 `cp311-abi3` wheels: `macosx_11_0` arm64/x86_64, `manylinux_2_28` x86_64/aarch64, `musllinux_1_2` x86_64/aarch64, `win_amd64`; CPython 3.11–3.14 GIL, zero runtime Python dependencies, no sdist, free-threaded unsupported, inline `py.typed` and `_native.pyi`). `catalog/maple-provider.yaml` now pins `version: "0.3.1"` at tag commit `ef7e6bf`.
 
 ## v0.3.0 local gates from live PyPI (Hermes 1.0.6, Python 3.14.5, no `UV_FIND_LINKS`)
 
